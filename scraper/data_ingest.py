@@ -46,7 +46,6 @@ SCRAPE_ZIPS = [
 
     # Pacific Northwest
     "98101",  # Seattle, WA
-    "98402",  # Tacoma, WA
     "97201",  # Portland, OR
     "97401",  # Eugene, OR
 
@@ -59,6 +58,23 @@ SCRAPE_ZIPS = [
     # Mountain West
     "80201",  # Denver, CO
     "84101",  # Salt Lake City, UT
+
+    # Added 2026-12: Tacoma dropped (inside Seattle's radius); these sit mostly outside
+    # the existing 100-mile circles, so each run reaches cars the others can't.
+    "93301",  # Bakersfield, CA
+    "93101",  # Santa Barbara, CA
+    "96001",  # Redding, CA
+    "97501",  # Medford, OR
+    "97701",  # Bend, OR
+    "98901",  # Yakima, WA
+    "99201",  # Spokane, WA
+    "83702",  # Boise, ID
+    "59101",  # Billings, MT
+    "59801",  # Missoula, MT
+    "82601",  # Casper, WY
+    "81501",  # Grand Junction, CO
+    "86001",  # Flagstaff, AZ
+    "87102",  # Albuquerque, NM
 ]
 
 
@@ -343,9 +359,9 @@ def fetch_listings(
     page_cursor = _load_cursor(page_cursor_path, "page")
     start_offset = (page_cursor % pages_in_rotation) * rows_per_call
 
-    # Always call start=0 first to catch the freshest listings (API returns
-    # most recently posted first). Remaining calls explore the rotated offset
-    # for deeper inventory. Deduplicate so we don't double-call when offset=0.
+    # Always call start=0 first: with sort_by=dom ascending it holds the newest
+    # listings (the API's default order is distance). Remaining calls explore the
+    # rotated offset for deeper inventory. Deduplicate so we don't double-call when offset=0.
     _call_starts = [0]
     for i in range(max_calls - 1):
         pos = start_offset + i * rows_per_call
@@ -374,6 +390,8 @@ def fetch_listings(
                     "rows":     rows_per_call,
                     "start":    start,
                     "car_type": _params.pop("car_type", "used"),
+                    "sort_by":  "dom",   # newest first, so revisits find cars posted since
+                    "sort_order": "asc",
                     **_params,
                 },
                 timeout=15,

@@ -28,7 +28,7 @@ Car Intel pulls active used-car listings from MarketCheck daily, estimates what 
 
 - Four views, each with its own URL: home (search, quick-filter chips, "Priced furthest below market", shop by body type, "How prices are graded"), listings (filters, sort field plus asc/desc, "Only cars with a photo"), a listing page (photo gallery, price grade, market value, facts, NHTSA spec sheet, similar cars, link to the dealer's site), and price check (estimate plus a range where about half of similar cars list).
 - Planned, design under review and not built (2026-11-23): a "Market & model" area with a car view (one VIN's price path), a model view, a brand view and a "How the estimate works" model card. Mockup reviewed as a published Artifact before any build.
-- Data refreshes once a day (launchd on a Mac mini at 10:00 local); the footer shows "Listings updated ...". About 29,500 active listing rows, about 23,100 distinct cars (as of 2026-11-23) around 15 rotating western-US zip codes; cars, pickups and SUVs.
+- Data refreshes once a day (launchd on a Mac mini at 10:00 local); the footer shows "Listings updated ...". About 29,500 active listing rows, about 23,100 distinct cars (as of 2026-11-23) around 28 rotating western-US zip codes; cars, pickups and SUVs.
 - Hosting: React (Create React App) on Cloudflare Pages at cars.danielpark.fyi; Flask API through a Cloudflare Tunnel at cars-api.danielpark.fyi; SQLite on the Mac mini.
 - Tested on desktop Chrome and a phone viewport (Pixel 7) with Playwright (`frontend/e2e/app.spec.js`), including no horizontal scroll on phone.
 - Single owner-operator (Daniel Park); [ASSUMED] no support, sales or content team.
