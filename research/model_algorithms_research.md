@@ -150,7 +150,7 @@ Reading it.
 Setup (separate venv, does not touch the repo venv). The DB is copied with SQLite's read-only backup API:
 
 ```sh
-S=/private/tmp/claude-501/-Users-danielpark-Documents-Projects-car-intel/60adfdb9-8d02-493a-9a14-b40d473bad40/scratchpad
+S=<scratch>
 cd $S
 /Users/danielpark/car-intel/venv/bin/python -m venv exp
 exp/bin/pip install numpy pandas scikit-learn xgboost sqlalchemy loguru python-dotenv catboost lightgbm
@@ -167,7 +167,7 @@ Run (about 3.5 minutes on the M1 mini, 17,893 rows):
 PYTHONPATH=/Users/danielpark/car-intel exp/bin/python $S/exp_gbm.py $S/car_intel_copy.db 42 1 2
 ```
 
-Script: `/private/tmp/claude-501/-Users-danielpark-Documents-Projects-car-intel/60adfdb9-8d02-493a-9a14-b40d473bad40/scratchpad/exp_gbm.py`. It imports `ml.pipeline` helpers (`_build_features_raw`, `_cohort_ref`, `_cohort_features`, `_vin_split`) so features and splits match production. Installed versions: catboost 1.2.10, lightgbm 4.7.0, xgboost 3.4.1, numpy 2.5.4, Python 3.14.8. The scratchpad is session-scoped; copy the script into `scripts/` if you want to keep it.
+Script: `<scratch>/exp_gbm.py`. It imports `ml.pipeline` helpers (`_build_features_raw`, `_cohort_ref`, `_cohort_features`, `_vin_split`) so features and splits match production. Installed versions: catboost 1.2.10, lightgbm 4.7.0, xgboost 3.4.1, numpy 2.5.4, Python 3.14.8. The scratchpad is session-scoped; copy the script into `scripts/` if you want to keep it.
 
 ## Not verified
 
@@ -238,7 +238,7 @@ Ship **B** (blend CatBoost and LightGBM with the XGB bag on the >= $10k side onl
 ### Reproduce
 
 ```sh
-S=/private/tmp/claude-501/-Users-danielpark-Documents-Projects-car-intel/60adfdb9-8d02-493a-9a14-b40d473bad40/scratchpad
+S=<scratch>
 cd $S   # needs exp/ venv and car_intel_copy.db, see "Reproduce" above
 PYTHONPATH=/Users/danielpark/car-intel exp/bin/python exp_router_blend.py $S/car_intel_copy.db $S/rb_vin.json vin:42 vin:1 vin:2
 PYTHONPATH=/Users/danielpark/car-intel exp/bin/python exp_router_blend.py $S/car_intel_copy.db $S/rb_dt.json dealer:42 dealer:1 dealer:2 time:0

@@ -45,3 +45,6 @@ security_audit.md
 # Playwright
 frontend/test-results/
 frontend/playwright-report/
+
+# Local skill installer lockfile
+skills-lock.json

@@ -217,6 +217,6 @@ Their robustness claim (three splits) holds for MAE; what they did not report is
 
 ## Reproduce
 
-Scratchpad `/private/tmp/claude-501/-Users-danielpark-car-intel/92793188-e0c9-5e56-ad89-5e49ffb4f20b/scratchpad/x/`: `db.sqlite` is a copy of `car_intel.db` (live DB untouched). Run with the repo venv (`/Users/danielpark/car-intel/venv/bin/python`): `e0.py` target check, `e1.py` feature and model ladder on three splits, `e2.py` in-sample vs held-out, time-forward, dealer-grouped, `e3.py` Mondrian yardstick, `e4.py` LODO cohort. Total runtime about 15 minutes.
+Scratchpad `<scratch>/x/`: `db.sqlite` is a copy of `car_intel.db` (live DB untouched). Run with the repo venv (`/Users/danielpark/car-intel/venv/bin/python`): `e0.py` target check, `e1.py` feature and model ladder on three splits, `e2.py` in-sample vs held-out, time-forward, dealer-grouped, `e3.py` Mondrian yardstick, `e4.py` LODO cohort. Total runtime about 15 minutes.
 
 Limits: single fixed split family (VIN-grouped seeds 42/1/2, so the three splits overlap in rows), one XGB seed per cell except bagging; early stopping and calibration on the val split (the same choice production makes); the in-sample vs held-out comparison used one model and one split; the Mondrian numbers use a 1,491-row val set; 'flag rates' measure how often the score fires, not whether the flagged listings are real bargains, because the DB has no sold prices to check against.

@@ -158,7 +158,7 @@ Gain is -24%, -29%, -27% with dealer and -20%, -26%, -24% without it. The no-dea
 
 ## How to reproduce
 
-Scratch dir: `/private/tmp/claude-501/-Users-danielpark-car-intel/e122527d-2570-4e9e-aa31-655ba86a53f3/scratchpad/research/` (call it `$R`). It holds a copy of `car_intel.db`, a copy of `config/`, and a separate venv `$R/v2` (lightgbm, catboost, xgboost, scikit-learn; the repo venv was not modified). Every run logs one JSON line per experiment to `$R/results.jsonl` (note: for rows written by `e4.py`/`e5.py` the `name` of CatBoost and blend rows is blank or generic because of a logging quirk; use the table above, which was assembled from the console output in order).
+Scratch dir: `<scratch>/research/` (call it `$R`). It holds a copy of `car_intel.db`, a copy of `config/`, and a separate venv `$R/v2` (lightgbm, catboost, xgboost, scikit-learn; the repo venv was not modified). Every run logs one JSON line per experiment to `$R/results.jsonl` (note: for rows written by `e4.py`/`e5.py` the `name` of CatBoost and blend rows is blank or generic because of a logging quirk; use the table above, which was assembled from the console output in order).
 
 ```
 cd $R
