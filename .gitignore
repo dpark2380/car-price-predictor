@@ -48,3 +48,6 @@ frontend/playwright-report/
 
 # Local skill installer lockfile
 skills-lock.json
+
+# Local knowledge graph output
+graphify-out/
