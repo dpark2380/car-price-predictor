@@ -1,14 +1,15 @@
 import os
+import tempfile
 import time
 import joblib
 import numpy as np
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timezone
 from loguru import logger
 
 from sklearn.model_selection import train_test_split, GridSearchCV, GroupShuffleSplit, GroupKFold
 from sklearn.metrics import mean_absolute_error, mean_squared_error
-from sklearn.linear_model import LinearRegression, LassoCV
+from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor, VotingRegressor
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 
@@ -18,126 +19,11 @@ from catboost import CatBoostRegressor
 from lightgbm import LGBMRegressor, early_stopping
 
 from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder
 from sklearn.pipeline import Pipeline
 from sklearn.impute import SimpleImputer
 
 from env_utils import env_int
-
-class RelaxedLasso(BaseEstimator, RegressorMixin):
-    """
-    Two-step Relaxed LASSO (mirrors the R notes workflow):
-
-    Step 1 — LassoCV (equivalent to cv.glmnet, alpha=1):
-        Fits LASSO across a path of lambda values with k-fold CV.
-        The lambda that minimises CV error selects a sparse set of features
-        by driving weak coefficients exactly to zero.
-
-    Step 2 — OLS refit on selected features (equivalent to lm() in the notes):
-        Refits plain LinearRegression on only the surviving features.
-        This removes the shrinkage bias introduced by LASSO — the kept
-        coefficients are no longer pulled toward zero, so they are
-        interpretable as ordinary regression coefficients.
-
-    Why standardise first?
-        glmnet standardises internally before applying the L1 penalty so
-        that the penalty treats all features equally regardless of scale.
-        sklearn's LassoCV does not do this, so we standardise manually.
-        The OLS refit uses the original (unstandardised) X so that
-        coefficients are interpretable in their natural units.
-
-    Attributes after fit:
-        lasso_          : fitted LassoCV object (access .alpha_ for chosen lambda)
-        selected_mask_  : boolean array of which preprocessed columns survived
-        n_selected_     : int, number of surviving features
-        ols_            : fitted LinearRegression on the selected columns
-        lasso_coef_     : LASSO coefficients for selected features (shrunk)
-        ols_coef_       : OLS coefficients for selected features (unbiased)
-    """
-
-    def __init__(
-        self,
-        cv: int = 5,
-        max_iter: int = 10000,
-        tol: float = 1e-3,
-        max_features: int = 150,
-    ):
-        self.cv = cv
-        self.max_iter = max_iter
-        self.tol = tol
-        # Hard cap on features: if lambda_min selects more than max_features,
-        # walk lambda upward through the CV path (increasing regularisation)
-        # until the count falls at or below the cap. This takes the minimum
-        # lambda that satisfies the constraint — least additional regularisation
-        # beyond what is strictly needed for a stable OLS refit.
-        self.max_features = max_features
-
-    def fit(self, X, y, sample_weight=None):
-        import scipy.sparse as sp
-        from sklearn.linear_model import Lasso
-
-        # Standardise for LASSO selection (mirrors glmnet's internal scaling).
-        # with_mean=False is required for sparse matrices.
-        is_sparse = sp.issparse(X)
-        self.scaler_ = StandardScaler(with_mean=not is_sparse)
-        X_scaled = self.scaler_.fit_transform(X)
-
-        # Step 1: LASSO with cross-validated lambda (equivalent to cv.glmnet)
-        self.lasso_ = LassoCV(
-            cv=self.cv,
-            max_iter=self.max_iter,
-            tol=self.tol,
-            n_jobs=-1,
-        )
-        self.lasso_.fit(X_scaled, y)
-
-        self.lambda_min_ = self.lasso_.alpha_
-        coef = self.lasso_.coef_.copy()
-        self.lambda_used_ = self.lambda_min_
-
-        # If lambda_min selects more than max_features, walk lambda upward
-        # through the tested path (ascending = increasing regularisation).
-        # Take the first lambda that brings the count within the cap.
-        if np.sum(np.abs(coef) > 1e-8) > self.max_features:
-            # alphas_ are sorted descending in LassoCV; reverse for ascending walk
-            for alpha in sorted(self.lasso_.alphas_):
-                if alpha <= self.lambda_min_:
-                    continue  # already tried this — need more regularisation
-                _l = Lasso(alpha=alpha, max_iter=self.max_iter, tol=self.tol)
-                _l.fit(X_scaled, y)
-                if np.sum(np.abs(_l.coef_) > 1e-8) <= self.max_features:
-                    coef = _l.coef_
-                    self.lambda_used_ = alpha
-                    break
-
-        # Features with non-zero LASSO coefficients are "selected"
-        self.selected_mask_ = np.abs(coef) > 1e-8
-        self.n_selected_ = int(self.selected_mask_.sum())
-        self.lasso_coef_ = coef[self.selected_mask_]
-
-        # Step 2: OLS refit on unscaled selected features (debiased / relaxed)
-        X_dense = X.toarray() if is_sparse else X
-        X_sel = X_dense[:, self.selected_mask_]
-        self.ols_ = LinearRegression()
-        if self.n_selected_ > 0:
-            fit_kwargs = {"sample_weight": sample_weight} if sample_weight is not None else {}
-            self.ols_.fit(X_sel, y, **fit_kwargs)
-            self.ols_coef_ = self.ols_.coef_
-        else:
-            # Degenerate case: LASSO zeroed everything — fall back to intercept
-            self.ols_.intercept_ = float(np.mean(y))
-            self.ols_.coef_ = np.array([])
-            self.ols_coef_ = np.array([])
-
-        return self
-
-    def predict(self, X):
-        import scipy.sparse as sp
-        X_dense = X.toarray() if sp.issparse(X) else X
-        if self.n_selected_ == 0:
-            return np.full(X_dense.shape[0], self.ols_.intercept_)
-        return self.ols_.predict(X_dense[:, self.selected_mask_])
-
 
 class PriceRouted(BaseEstimator, RegressorMixin):
     """
@@ -227,7 +113,7 @@ def _build_features_raw(df: pd.DataFrame) -> pd.DataFrame:
     Build a feature frame with a mix of numeric and categorical columns.
     Categorical columns are kept as strings so they can be OneHotEncoded safely.
     """
-    now_year = datetime.utcnow().year
+    now_year = datetime.now(timezone.utc).year
     out = pd.DataFrame(index=df.index)
 
     def _norm_str(s: pd.Series) -> pd.Series:
@@ -445,7 +331,7 @@ def _model_card(version, best_name, metrics, y_test, pred_test, cc_test, segment
                      "cells": [{"comparables_lo": clo, "comparables_hi": None if chi == float("inf") else chi, "error_pct": round(c, 2),
                                 "n": int((in_band & (seg_cc >= clo) & (seg_cc < chi)).sum())} for clo, chi, c in cells]})
     return {
-        "date": datetime.utcnow().strftime("%Y-%m-%d"), "version": version, "selected_model": best_name, "rows": rows,
+        "date": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "version": version, "selected_model": best_name, "rows": rows,
         "candidates": {k: {"test_mae": round(v["mae"]), "val_mae": round(v["val_mae"])} for k, v in metrics.items()},
         "test": {**overall, "bias_pct": overall["signed_median_pct"], "by_price": by_price, "by_comparables": by_comp},
         "segment_errors": grid,
@@ -535,7 +421,6 @@ def train(df: pd.DataFrame, model_path: str | None = MODEL_PATH) -> dict | None:
     # -----------------------------
     candidates: dict[str, object] = {
         "linear": LinearRegression(),
-        "relaxed_lasso": RelaxedLasso(cv=5, max_iter=10000, tol=1e-3),
         "rf": RandomForestRegressor(
             n_estimators=300,
             random_state=42,
@@ -786,7 +671,7 @@ def train(df: pd.DataFrame, model_path: str | None = MODEL_PATH) -> dict | None:
     # -----------------------------
     # 7) Save
     # -----------------------------
-    version = datetime.utcnow().strftime("%Y%m%d_%H%M")
+    version = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M")
     payload = {
         "model": pipe,
         "version": version,
@@ -800,7 +685,11 @@ def train(df: pd.DataFrame, model_path: str | None = MODEL_PATH) -> dict | None:
 
     if model_path:
         os.makedirs(os.path.dirname(model_path) or ".", exist_ok=True)
-        joblib.dump(payload, model_path)
+        # Temp file then rename, so the API never loads a half-written model
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(model_path) or ".", suffix=".tmp")
+        os.close(fd)
+        joblib.dump(payload, tmp)
+        os.replace(tmp, model_path)
         t0 = time.time()
         card = _model_card(
             version, best_name, metrics, y_test.to_numpy(), test_preds[best_name], X_test["cohort_count"].to_numpy(), segment_errors,
@@ -959,48 +848,31 @@ EXTREME_HIGH_SCORE = 90
 EXTREME_LOW_SCORE = 15
 
 
-# Rough rating for cars _is_rated leaves out: where the price sits in the US-wide
-# spread (MarketStats). Median = 50, p25 = 75, p75 = 25, then held out of the top
-# and bottom tiers. Needs this many US listings; the model's score, if any, gets
-# the remaining weight. ponytail: ignores mileage and region; untested against outcomes.
-NATIONAL_MIN_COUNT = 30
-NATIONAL_WEIGHT = 0.7
-
-
-def _national_score(price: float, stats: dict | None, model_score: float | None = None) -> float | None:
-    """stats: {count, median, p25, p75}. None when the US-wide figures are missing or too thin."""
-    if not stats or (stats.get("count") or 0) < NATIONAL_MIN_COUNT or any(stats.get(k) is None for k in ("median", "p25", "p75")):
-        return None
-    side = stats["median"] - stats["p25"] if price <= stats["median"] else stats["p75"] - stats["median"]
-    if side <= 0:
-        return None
-    score = 50 + 25 * (stats["median"] - price) / side
-    if model_score is not None:
-        score = NATIONAL_WEIGHT * score + (1 - NATIONAL_WEIGHT) * model_score
-    return round(_clamp(score, EXTREME_LOW_SCORE, EXTREME_HIGH_SCORE - 0.1), 1)
-
-
 def _hold_back(score: float, days_listed, price_change_percent) -> float:
     stale_and_cut = (pd.notna(days_listed) and days_listed >= HOLD_BACK_DAYS
                      and pd.notna(price_change_percent) and price_change_percent < 0)
     return min(score, 89.9) if stale_and_cut else score
 
 
-def score_listings(df: pd.DataFrame, market: dict | None = None) -> list[dict]:
+def predict(payload: dict, df: pd.DataFrame, dealers: pd.Series) -> tuple[np.ndarray, pd.DataFrame]:
+    """Calibrated predicted prices for df's rows, and the features they came from.
+    dealers: each row's dealer key; cohort features leave out that dealer's own cars."""
+    X = _cohort_features(_build_features_raw(df), dealers, payload["cohort_ref"])
+    return np.expm1(payload["model"].predict(X) - payload.get("log_calibration", 0.0)), X
+
+
+def score_listings(df: pd.DataFrame) -> list[dict]:
     """
     Produces a 0–100 deal_score where:
       - 100 = best deal (most under market)
       - 50  = fair price
       - 0   = worst deal (most over market)
-    market: {(make, model, year): {count, median, p25, p75}}; cars the model can't rate
-    get a rough rating from it (rating_basis "national"), or stay unrated without one.
+    Cars _is_rated leaves out get no score ("Not rated").
     """
     payload = load()
     if payload is None:
         logger.warning("No model found — cannot score")
         return []
-
-    model = payload["model"]
 
     df = df.copy()
     df = df.dropna(subset=["price", "mileage", "year", "make", "model"])
@@ -1013,10 +885,7 @@ def score_listings(df: pd.DataFrame, market: dict | None = None) -> list[dict]:
         return []
 
     logger.info(f"Scoring {len(df)} listings…")
-    X = _build_features_raw(df)
-    X = _cohort_features(X, _dealer_keys(df), payload["cohort_ref"])
-    log_calibration = payload.get("log_calibration", 0.0)
-    preds = np.expm1(model.predict(X) - log_calibration)
+    preds, X = predict(payload, df, _dealer_keys(df))
     # Cars the model trained on get their out-of-fold prediction (see train)
     oof = _vin_groups(df).map(payload.get("oof_predictions") or {}).to_numpy(dtype=float)
     preds = np.where(np.isnan(oof), preds, oof)
@@ -1044,12 +913,10 @@ def score_listings(df: pd.DataFrame, market: dict | None = None) -> list[dict]:
         err_pct = _segment_error_for(actual, segment_errors, n)
         score = _hold_back(round(_deal_score_from_prices(actual, predicted, err_pct), 1),
                            row.get("days_listed"), row.get("price_change_percent"))
-        basis = None
         if _is_rated(n, score):
             label = _deal_label(score)
         else:
-            score = _national_score(actual, (market or {}).get((row["make"], row["model"], int(row["year"]))), score)
-            label, basis = (_deal_label(score), "national") if score is not None else ("Not rated", None)
+            score, label = None, "Not rated"
         med = None if medians is None or not np.isfinite(medians[i]) else float(medians[i])
 
         results.append(
@@ -1062,34 +929,8 @@ def score_listings(df: pd.DataFrame, market: dict | None = None) -> list[dict]:
                 "comparables": None if n is None else int(n),
                 "typical_error_pct": round(float(err_pct), 2),
                 "cohort_median_price": med,
-                "rating_basis": basis,
             }
         )
 
     logger.info(f"Scored and saved {len(results)} predictions")
     return results
-
-
-def update_popularity_snapshot(df: pd.DataFrame) -> list[dict]:
-    if df is None or df.empty:
-        return []
-
-    cohorts = (
-        df.groupby(["year", "make", "model"])
-        .agg(
-            active_listings=("listing_id", "count"),
-            avg_price=("price", "mean"),
-            median_price=("price", "median"),
-            avg_mileage=("mileage", "mean"),
-            avg_days_listed=("days_listed", "mean"),
-        )
-        .reset_index()
-        .sort_values("active_listings", ascending=False)
-    )
-
-    cohorts["popularity_rank"] = range(1, len(cohorts) + 1)
-    cohorts["sold_last_7d"] = 0
-
-    result = cohorts.to_dict("records")
-    logger.info(f"Popularity snapshot saved: {len(result)} cohorts")
-    return result

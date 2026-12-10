@@ -10,7 +10,7 @@
  *   tier 2  High price   15–35
  *   tier 1  Overpriced   < 15
  */
-const TIER_MIN = [0, 15, 35, 65, 90];
+export const TIER_MIN = [0, 15, 35, 65, 90];
 
 export const DEAL_TIER_LABELS = ["Overpriced", "High price", "Fair price", "Good deal", "Great deal"];
 

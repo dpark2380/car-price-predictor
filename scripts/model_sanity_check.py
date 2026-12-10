@@ -2,18 +2,15 @@
 scripts/model_sanity_check.py — Sanity checks for the price prediction model.
 Run: PYTHONPATH=. python3 scripts/model_sanity_check.py
 """
-import numpy as np
 import pandas as pd
-from ml.pipeline import load, _build_features_raw, _cohort_features
+from ml.pipeline import load, predict as predict_prices
 
 payload = load()
 if payload is None:
     print("No model found. Run --train-only first.")
     exit(1)
 
-model = payload["model"]
 log_cal = payload.get("log_calibration", 0.0)
-cohort_ref = payload["cohort_ref"]
 print(f"Model version: {payload['version']}")
 print(f"Selected model: {payload['selected_model']}")
 print(f"Log calibration: {log_cal:.4f}\n")
@@ -25,11 +22,8 @@ def predict(make, model_name, year, mileage, body_type="sedan", trim=""):
         "price": 99999,  # dummy, not used in prediction
         "location_state": "", "location_zip": "",
     }
-    df = pd.DataFrame([row])
-    X = _build_features_raw(df)
-    X = _cohort_features(X, pd.Series(["(sanity)"]), cohort_ref)  # no dealer: compare with every dealer's cars
-    pred = float(np.expm1(model.predict(X)[0] - log_cal))
-    return pred
+    # no dealer: compare with every dealer's cars
+    return float(predict_prices(payload, pd.DataFrame([row]), pd.Series(["(sanity)"]))[0][0])
 
 
 # ── 1. Directional checks ────────────────────────────────────────────────────

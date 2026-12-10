@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { marketPath, seg, useApi } from "./api";
 import { Bars, GradeMix, Histogram, MonthlyMedians, Scatter, Table, TableDisclosure, YearRange } from "./charts";
-import { GRADES, MON, carName, num, plural, usd } from "./format";
+import { GRADES, carName, mon, num, plural, usd } from "./format";
 import { Crumbs, ErrorBox, Fig, KeyFacts, Link, Skeleton } from "./parts";
 
 // Distribution charts need enough cars to mean something; below this only the figures are shown.
@@ -46,7 +46,6 @@ function ModelPage({ d }) {
   const fullMonths = d.monthly.filter((m) => m.n >= FULL_MONTH).length;
   const pts = d.points;
   const listings = `/listings?make=${encodeURIComponent(make.toLowerCase())}&model=${encodeURIComponent(model.toLowerCase())}`;
-  const mon = (m) => `${MON[Number(m.month.slice(5)) - 1]} ${m.month.slice(0, 4)}`;
 
   return (
     <>

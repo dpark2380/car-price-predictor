@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { marketPath, seg, useApi } from "./api";
 import { MonthlyMedians, TableDisclosure } from "./charts";
-import { MON, kusd, num, plural, signedPct, usd } from "./format";
+import { kusd, mon, num, plural, signedPct, usd } from "./format";
 import { Crumbs, ErrorBox, KeyFacts, Link, Section, Skeleton } from "./parts";
 
 const MODEL_MIN = 40; // a model row needs this many cars to be worth a line
@@ -12,7 +12,7 @@ const DEALER_KINDS = [["franchise", "Franchise", "great"], ["independent", "Inde
 
 const gapHead = { text: "Gap to estimate" };
 
-export function BrandsTable({ rows, current }) {
+export function BrandsTable({ rows }) {
   return (
     <div className="scroll">
       <table>
@@ -23,7 +23,7 @@ export function BrandsTable({ rows, current }) {
         </thead>
         <tbody>
           {rows.map((m) => (
-            <tr key={m.make} className={m.make === current ? "me" : undefined}>
+            <tr key={m.make}>
               <th scope="row"><Link to={marketPath(m.make)}>{m.make}</Link></th>
               <td>{num(m.n)}</td><td>{usd(m.median_price)}</td><td>{signedPct(m.median_gap_pct)}</td><td>{num(m.median_dom)}</td>
             </tr>
@@ -66,7 +66,6 @@ export function BrandView({ make: makeIn }) {
   const top = d.models[0];
   const scaleMax = Math.max(10000, Math.ceil(Math.max(...models.map((m) => m.p75)) / 10000) * 10000);
   const monthly = d.monthly.filter((m) => m.months.filter((x) => x.n >= 5).length >= 2);
-  const mon = (m) => `${MON[Number(m.month.slice(5)) - 1]} ${m.month.slice(0, 4)}`;
 
   return (
     <>

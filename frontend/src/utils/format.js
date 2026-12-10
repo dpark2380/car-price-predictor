@@ -1,5 +1,6 @@
-export const fmt$ = (n) => (n == null ? "—" : `$${Math.round(n).toLocaleString()}`);
-export const fmtN = (n) => (n == null ? "—" : Number(n).toLocaleString());
+// Numbers are always written the US way, whatever the browser's language.
+export const fmt$ = (n) => (n == null ? "—" : `$${Math.round(n).toLocaleString("en-US")}`);
+export const fmtN = (n) => (n == null ? "—" : Number(n).toLocaleString("en-US"));
 
 const BODY_ALIASES = {
   "car van": "Van",
@@ -24,3 +25,5 @@ export function normalizeBodyType(v) {
   if (!s || s.toLowerCase() === "nan") return "Unknown";
   return BODY_ALIASES[s.toLowerCase()] ?? s;
 }
+// A value from the URL stays selectable before the listings that supply its options arrive.
+export const keep = (opts, v) => (v && !opts.some((o) => String(o) === String(v)) ? [...opts, v] : opts);

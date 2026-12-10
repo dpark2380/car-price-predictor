@@ -11,7 +11,7 @@ SELECT
     SUM(model   IS NULL) AS null_model
 FROM car_listings;
 
--- Out-of-bound values (excluded from training, still scored if price > 500)
+-- Out-of-bound values (excluded from training, still scored if price >= 3000, the MIN_PRICE floor)
 SELECT
     SUM(price   NOT BETWEEN 3000 AND 100000) AS price_out_of_bounds,
     SUM(mileage NOT BETWEEN 0 AND 400000)    AS mileage_out_of_bounds

@@ -1,6 +1,6 @@
 # Candidate Models — Theory & CarIntel Implementation
 
-This document covers the theory behind each candidate model used in `ml/pipeline.py` (Linear Regression, Relaxed LASSO, Random Forest, and XGBoost), maps GBM/XGBoost theory to our specific implementation choices, and records improvements made over time.
+This document covers the theory behind each candidate model used in `ml/pipeline.py` (Linear Regression, Random Forest, XGBoost and the blend; Relaxed LASSO was a candidate until 2026-12, and its sections are kept as history), maps GBM/XGBoost theory to our specific implementation choices, and records improvements made over time.
 
 ---
 
@@ -583,6 +583,8 @@ This section records concrete changes applied to `ml/pipeline.py` and why they w
 **Why:** XGBoost achieves the lowest MAE but produces no interpretable coefficients. Relaxed LASSO trades some predictive accuracy for full coefficient-level explainability — enabling statements like "a Mercedes-Benz 560 commands a 464% premium over the baseline model, controlling for mileage, age, and trim." This is valuable for portfolio presentation and for understanding which features genuinely drive car prices.
 
 **File:** `ml/pipeline.py` — `RelaxedLasso` class + `candidates["relaxed_lasso"] = RelaxedLasso(...)`
+
+**Removed (2026-12):** it was never selected, so the class and the candidate were deleted.
 
 **Result (2026-04-28, 6,982 rows):** MAE=$4,138. Sits between linear ($4,813) and RF ($3,232) as expected. XGB correctly wins. See Section 11 for the full three-run debugging history of the lambda selection logic.
 

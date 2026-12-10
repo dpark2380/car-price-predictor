@@ -4,7 +4,7 @@ Writes outputs/holdout_metrics.json. Saves no model (models/ is untouched).
 
 Run: PYTHONPATH=. python3 scripts/holdout_audit.py [--as-of "YYYY-MM-DD HH:MM:SS"]
 
-Retrains Linear / Relaxed Lasso / RF / XGBoost via ml.pipeline.train on
+Retrains Linear / RF / XGBoost / Blend via ml.pipeline.train on
 training_pool_v (one row per VIN) as of --as-of, default the newest last_seen
 in the DB, so a given DB snapshot always yields the same rows. The split is
 train/val/test grouped by VIN: selection and calibration use val only, every

@@ -26,7 +26,7 @@ _SQL = text("""
            c.location_city, c.location_state, c.first_seen, c.last_seen, c.days_listed, c.dom_active, c.ref_price,
            c.first_seen_at_mc_date, c.photo_url, c.drivetrain, c.dealer_type, c.is_certified,
            c.exterior_color, c.base_ext_color,
-           p.predicted_price, p.deal_score, p.deal_label, p.rating_basis, p.comparables, p.typical_error_pct
+           p.predicted_price, p.deal_score, p.deal_label, p.comparables, p.typical_error_pct
     FROM car_listings c JOIN predictions p ON p.listing_id = c.listing_id
     WHERE c.is_active = 1 AND c.price >= :floor AND c.year IS NOT NULL AND c.make IS NOT NULL AND c.model IS NOT NULL
 """)
@@ -245,8 +245,7 @@ def card_live(df: pd.DataFrame) -> dict:
         "grades": grade_mix(df["tier"]),
         "not_rated": {"no_comparables": int((nr["comparables"] < 1).sum()),
                       "thin_extreme_score": int((nr["comparables"] >= 1).sum()),
-                      "unknown": int(nr["comparables"].isna().sum()),
-                      "rated_from_national": int((df["rating_basis"] == "national").sum())},
+                      "unknown": int(nr["comparables"].isna().sum())},
         "gap_by_comparables": [{"band": label, "n": int(m.sum()), "median_abs_gap_pct": _n(df.loc[m, "gap_pct"].abs().median(), 1)}
                                for label, lo, hi in COMP_BANDS for m in [(c >= lo) & (c <= (np.inf if hi is None else hi))]],
     }

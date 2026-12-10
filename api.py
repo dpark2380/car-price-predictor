@@ -19,8 +19,9 @@ from loguru import logger
 from werkzeug.exceptions import HTTPException
 
 import market
-from db.models import CarListing, Prediction, VinHistory, VinOptions, VinPriceHistory, init_db, get_session
-from db.repository import ListingRepository, PredictionRepository, PopularityRepository
+from db.price_history import credible_change
+from db.models import CarListing, Prediction, VinHistory, VinOptions, VinPriceHistory, init_db, get_session, utcnow
+from db.repository import ListingRepository, PredictionRepository
 from scraper import vehicle_specs
 from scraper.api_usage import month_total
 from scraper.data_ingest import CALL_CAP, extract, mc_get
@@ -55,16 +56,17 @@ def _nosniff(resp):
 
 
 def _db_version() -> float:
-    """Changes whenever the pipeline writes the database or the dealer-site check."""
+    """Changes whenever the pipeline writes the database, the model or its card, or the dealer-site check."""
+    from ml.pipeline import MODEL_PATH
     from scraper.dealer_sites import DEALER_SITES_PATH
-    try:
-        db = os.path.getmtime("car_intel.db")
-    except OSError:
-        db = 0.0
-    try:
-        return max(db, os.path.getmtime(DEALER_SITES_PATH))
-    except OSError:
-        return db
+
+    def mtime(path):
+        try:
+            return os.path.getmtime(path)
+        except OSError:
+            return 0.0
+    return max(mtime(p) for p in ("car_intel.db", DEALER_SITES_PATH, MODEL_PATH,
+                                  os.path.join(os.path.dirname(MODEL_PATH), "model_card.json")))
 
 
 def db_cached(*params, maxsize=8):
@@ -165,13 +167,10 @@ MAX_DAYS_LISTED = 180
 
 
 def _reduced(was, now):
-    """{was, amount, pct} when the dealer's earlier price is believable: the feed has junk
-    like a $999,900 ref_price on a $9,999 car, so only drops of 1-40% count."""
+    """{was, amount, pct} when the dealer's earlier price is a believable cut (credible_change)."""
     was, now = sf(was), sf(now)
-    if not was or not now or was <= now:
-        return None
-    pct = (was - now) / was * 100
-    return {"was": was, "amount": round(was - now), "pct": round(pct, 1)} if 1 <= pct <= 40 else None
+    ch = credible_change(was, now)
+    return {"was": was, "amount": round(was - now), "pct": -ch} if ch and ch < 0 else None
 
 
 def _extras(c):
@@ -193,7 +192,6 @@ def _deal_records(version):
         df = PredictionRepository(session).get_top_deals(limit=None, include_unrated=True)
         if df is None or df.empty:
             return []
-        market_stats = ListingRepository(session).get_market_stats()
 
         df["price"] = pd.to_numeric(df.get("price"), errors="coerce")
         df["predicted_price"] = pd.to_numeric(df.get("predicted_price"), errors="coerce")
@@ -201,12 +199,9 @@ def _deal_records(version):
         if "body_type" not in df.columns:
             df["body_type"] = None
         df["predicted_price"] = df["predicted_price"].where(df["deal_score"].notna())  # not rated: no market value
-        # Rough national ratings: the model's estimate is why those cars weren't rated, so "market value" is the US median.
-        nat = df["rating_basis"].eq("national")
-        df.loc[nat, "predicted_price"] = [market_stats.get((r.make, r.model, int(r.year)), {}).get("median") for r in df[nat].itertuples()]
         df["savings"] = (df["predicted_price"] - df["price"]).round(0)
         seen = pd.to_datetime(df["last_seen"], errors="coerce")
-        fresh = (seen >= pd.Timestamp.utcnow().tz_localize(None) - pd.Timedelta(days=MAX_DAYS_SINCE_SEEN)) \
+        fresh = (seen >= pd.Timestamp.now("UTC").tz_localize(None) - pd.Timedelta(days=MAX_DAYS_SINCE_SEEN)) \
             & (pd.to_numeric(df["days_listed"], errors="coerce").fillna(0) <= MAX_DAYS_LISTED)
         # Ads whose dealer website is down can't be followed up: hide them too.
         from scraper.dealer_sites import host_of, load_down
@@ -214,7 +209,6 @@ def _deal_records(version):
         reachable = ~df["url"].map(host_of).isin(down) if down else True
         df = df[fresh & reachable].sort_values("deal_score", ascending=False)
 
-        # US-wide figures for cars rated or shown from them (one query; cached with the rest by _db_version)
         return [{
             "listing_id":      row.get("listing_id"),
             "url":             row.get("url"),
@@ -231,8 +225,6 @@ def _deal_records(version):
             "deal_score":      sf(row.get("deal_score")),
             "deal_label":      row.get("deal_label"),
             "comparables":     si(row.get("comparables")),
-            "market":          None if pd.notna(row.get("deal_score")) and row.get("rating_basis") != "national" else market_stats.get((row.get("make"), row.get("model"), si(row.get("year")))),
-            "rating_basis":    ss(row.get("rating_basis")),
             "typical_error_pct":   sf(row.get("typical_error_pct")),
             "cohort_median_price": sf(row.get("cohort_median_price")),
             "mileage":         si(row.get("mileage")),
@@ -421,14 +413,14 @@ def _on_demand(table, column, call, shape):
             row = session.get(table, vin)
             if row is not None and getattr(row, column) is not None:
                 return jsonify({"available": True, **json.loads(getattr(row, column))})
-            today = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+            today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
             used = sum(session.query(t).filter(t.fetched_at >= today).count() for t in (VinHistory, VinOptions))
             if used >= ON_DEMAND_PER_DAY or month_total() >= CALL_CAP or (row is not None and row.fetched_at >= today):
                 return jsonify({"available": False})
             if row is None:
                 row = table(vin=vin)
                 session.add(row)
-            row.fetched_at = datetime.utcnow()
+            row.fetched_at = utcnow()
             session.commit()  # reserve the slot before the call
             try:
                 result = shape(call(vin))
@@ -526,7 +518,6 @@ def car(vin):
         if c is None:
             abort(404, "no such listing")
         p = session.query(Prediction).filter_by(listing_id=c.listing_id).first() or Prediction()
-        stats = ListingRepository(session).get_market_stats().get((c.make, c.model, c.year))
         own = [{"date": str(h.date)[:10], "price": h.price, "miles": h.miles, "seller": h.seller, "source": h.source}
                for h in session.query(VinPriceHistory).filter_by(vin=vin).order_by(VinPriceHistory.date, VinPriceHistory.id)]
         vh = session.get(VinHistory, vin)
@@ -546,12 +537,11 @@ def car(vin):
             "last_seen": str(c.last_seen)[:10] if c.last_seen else None,   # as /api/deals: the listing page counts days from it
             "first_listed": str(c.first_seen_at_mc_date)[:10] if c.first_seen_at_mc_date else None,
             "first_seen": str(c.first_seen)[:10] if c.first_seen else None,
-            "deal_score": sf(p.deal_score), "deal_label": p.deal_label, "rating_basis": p.rating_basis,
+            "deal_score": sf(p.deal_score), "deal_label": p.deal_label,
             "comparables": si(p.comparables), "typical_error_pct": sf(p.typical_error_pct),
-            # as /api/deals: the model's estimate when it rated the car, the US median for a national rating, else none
-            "predicted_price": stats["median"] if p.rating_basis == "national" and stats else sf(p.predicted_price) if rated and p.rating_basis != "national" else None,
+            # as /api/deals: the model's estimate when it rated the car, else none
+            "predicted_price": sf(p.predicted_price) if rated else None,
             "model_number": sf(p.predicted_price),   # the raw estimate, even when unrated: show it as unverified
-            "market": stats,
             "history": market.merge_history(own, stored),
             "has_full_history": vh is not None and vh.rows is not None,
             "cohort": market.cohort(_market_cars(_db_version()), c.make, c.model, c.year),
@@ -581,36 +571,6 @@ def photos():
     return jsonify(json.loads(car.photo_urls) if car.photo_urls else [car.photo_url] if car.photo_url else [])
 
 
-@app.route("/api/popular")
-@db_cached("limit")
-def popular():
-    limit = _arg_int("limit", 20, 1, 200)
-    session = get_db()
-    try:
-        repo = PopularityRepository(session)
-        df = repo.get_trending(top_n=limit)
-        if df is None or df.empty:
-            return jsonify([])
-
-        records = []
-        for _, row in df.iterrows():
-            records.append({
-                "rank":            si(row.get("popularity_rank")),
-                "year":            si(row.get("year")),
-                "make":            market.show_make(row.get("make")),
-                "model":           row.get("model"),
-                "active_listings": si(row.get("active_listings")),
-                "avg_price":       sf(row.get("avg_price")),
-                "median_price":    sf(row.get("median_price")),
-                "avg_mileage":     sf(row.get("avg_mileage")),
-                "avg_days_listed": sf(row.get("avg_days_listed")),
-                "sold_last_7d":    si(row.get("sold_last_7d")),
-            })
-        return jsonify(records)
-    finally:
-        session.close()
-
-
 @app.route("/api/stats")
 @db_cached()
 def stats():
@@ -633,90 +593,6 @@ def stats():
             # When the pipeline last wrote the data, not when this was served.
             "last_updated":    datetime.fromtimestamp(os.path.getmtime("car_intel.db"), timezone.utc).isoformat()
         })
-    finally:
-        session.close()
-
-
-@app.route("/api/trends")
-@db_cached()
-def trends():
-    session = get_db()
-    try:
-        repo = ListingRepository(session)
-        df = repo.get_all_listings_df(days_back=210)
-        if df is None or df.empty:
-            return jsonify({"data": [], "makes": []})
-
-        df["first_seen"] = pd.to_datetime(df["first_seen"], errors="coerce")
-        df = df.dropna(subset=["first_seen"])
-        df["month_num"] = df["first_seen"].dt.to_period("M")
-
-        top_makes = df["make"].value_counts().head(5).index.tolist()
-        df_top = df[df["make"].isin(top_makes)]
-
-        grouped = df_top.groupby(["month_num", "make"])["price"].mean().reset_index()
-        pivoted = grouped.pivot(index="month_num", columns="make", values="price").reset_index()
-        pivoted = pivoted.sort_values("month_num").tail(7)
-        pivoted["month"] = pivoted["month_num"].dt.strftime("%b")
-
-        result = []
-        for _, row in pivoted.iterrows():
-            entry = {"month": row["month"]}
-            for mk in top_makes:
-                v = sf(row.get(mk))
-                if v is not None:
-                    entry[mk.lower()] = round(v, 0)
-            result.append(entry)
-
-        return jsonify({"data": result, "makes": top_makes})
-    finally:
-        session.close()
-
-
-@app.route("/api/listings")
-@db_cached()
-def listings():
-    """
-    Data for PRICE vs MILEAGE scatter.
-    We merge predictions onto active listings. deal_score is 0–100; default 50 if missing.
-    """
-    session = get_db()
-    try:
-        repo = ListingRepository(session)
-        pred = PredictionRepository(session)
-
-        df = repo.get_active_listings_df()
-        if df is None or df.empty:
-            return jsonify([])
-
-        # Inner join: only graded listings (unscored ones, e.g. under the
-        # price floor, would otherwise plot as a made-up score of 50).
-        pred_df = pred.get_top_deals(limit=None, min_deal_score=0)
-        if pred_df is None or pred_df.empty:
-            return jsonify([])
-        df = df.merge(
-            pred_df[["listing_id", "predicted_price", "deal_score", "deal_label"]],
-            on="listing_id",
-        )
-
-        if len(df) > 800:
-            df = df.sample(800, random_state=42)
-
-        records = []
-        for _, row in df.iterrows():
-            score = sf(row.get("deal_score"))
-            records.append({
-                "year":            si(row.get("year")),
-                "make":            market.show_make(row.get("make")),
-                "model":           row.get("model"),
-                "price":           sf(row.get("price")),
-                "mileage":         si(row.get("mileage")),
-                "deal_score":      score if score is not None else 50.0,
-                "deal_label":      row.get("deal_label") or "Fair Price",
-                "predicted_price": sf(row.get("predicted_price")),
-                "body_type":       ss(row.get("body_type")),  # NEW (optional for tooltip/filtering)
-            })
-        return jsonify(records)
     finally:
         session.close()
 
@@ -756,8 +632,7 @@ def predict_price():
         return jsonify({"error": "mileage must be between 0 and 1,000,000"}), 400
 
     try:
-        from ml.pipeline import load as load_model, _build_features_raw, _cohort_features, _segment_error_for
-        import numpy as np
+        from ml.pipeline import load as load_model, predict, _segment_error_for
 
         payload = _cached_model(load_model)
         if payload is None:
@@ -772,11 +647,9 @@ def predict_price():
             "location_state": request.args.get("state", "")[:2],
         }
 
-        X = _build_features_raw(pd.DataFrame([row]))
         # this car has no dealer: compare with every dealer's
-        X = _cohort_features(X, pd.Series(["(api)"]), payload["cohort_ref"])
-        log_calibration = payload.get("log_calibration", 0.0)
-        predicted = float(np.expm1(payload["model"].predict(X)[0] - log_calibration))
+        preds, X = predict(payload, pd.DataFrame([row]), pd.Series(["(api)"]))
+        predicted = float(preds[0])
 
         # The model's median abs % error for cars at this price with this many
         # comparables (the deal score's yardstick): about half of similar

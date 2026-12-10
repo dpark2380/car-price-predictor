@@ -6,7 +6,7 @@ Abstracts all DB interactions so other modules stay clean.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from sqlalchemy.exc import IntegrityError
 
 import pandas as pd
@@ -15,7 +15,7 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from db.price_history import record_point
-from db.models import CarListing, MarketStats, Prediction, PopularitySnapshot, PriceHistory, MIN_PRICE
+from db.models import CarListing, Prediction, MIN_PRICE, utcnow
 
 
 def _df(query) -> pd.DataFrame:
@@ -35,7 +35,7 @@ class ListingRepository:
         Returns (inserted, updated).
         """
         inserted = updated = 0
-        now = datetime.utcnow()
+        now = utcnow()
 
         for data in listings:
             listing_id = data.get("listing_id")
@@ -54,10 +54,6 @@ class ListingRepository:
                 # Confirm still active and stamp when we last saw it
                 existing.last_seen = now
                 existing.is_active = 1
-
-                price = data.get("price")
-                if price is not None and price != existing.price:
-                    self.session.add(PriceHistory(listing_id=listing_id, price=price, seen_at=now))
 
                 # Only mutable fields that can legitimately change between scrapes:
                 # price (dealer reductions), mileage (odometer corrections),
@@ -86,8 +82,6 @@ class ListingRepository:
                 try:
                     listing = CarListing(**{k: v for k, v in data.items() if hasattr(CarListing, k)})
                     self.session.add(listing)
-                    if data.get("price") is not None:
-                        self.session.add(PriceHistory(listing_id=listing_id, price=data["price"], seen_at=now))
                     inserted += 1
                 except Exception as e:
                     logger.warning(f"Failed to add listing {listing_id}: {e}")
@@ -103,13 +97,13 @@ class ListingRepository:
         logger.info(f"Upsert complete: {inserted} inserted, {updated} updated")
         return inserted, updated
 
-    def get_active_listings_df(self, min_price: float = 500) -> pd.DataFrame:
-        """Return all active listings as a DataFrame — for display endpoints."""
+    def get_active_listings_df(self) -> pd.DataFrame:
+        """Return all active listings at or above the price floor as a DataFrame — for display endpoints."""
         query = (
             self.session.query(CarListing)
             .filter(
                 CarListing.is_active == True,  # noqa: E712
-                CarListing.price > min_price,
+                CarListing.price >= MIN_PRICE,
                 CarListing.year.isnot(None),
                 CarListing.mileage.isnot(None),
             )
@@ -142,7 +136,7 @@ class ListingRepository:
         below it the model has seen no cars. Includes recently-delisted rows so
         predictions stay ready if a listing is re-seen and reactivated.
         """
-        cutoff = datetime.utcnow() - timedelta(days=max_days_since_seen)
+        cutoff = utcnow() - timedelta(days=max_days_since_seen)
         query = (
             self.session.query(CarListing)
             .filter(
@@ -153,11 +147,6 @@ class ListingRepository:
             )
         )
         return _df(query)
-
-    def get_market_stats(self, min_count: int = 5) -> dict:
-        """US-wide asking prices per (make, model, year), from MarketStats."""
-        return {(m.make, m.model, m.year): {"count": m.listing_count, "median": m.price_median, "p25": m.price_p25, "p75": m.price_p75}
-                for m in self.session.query(MarketStats).filter(MarketStats.listing_count >= min_count, MarketStats.price_median.isnot(None))}
 
     def mark_stale_inactive(self, stale_after_days: int = 180) -> int:
         """
@@ -172,7 +161,7 @@ class ListingRepository:
         one. Tune via the INACTIVE_AFTER_DAYS env var if it's marking too
         eagerly or too slowly for your scrape cadence/coverage.
         """
-        cutoff = datetime.utcnow() - timedelta(days=stale_after_days)
+        cutoff = utcnow() - timedelta(days=stale_after_days)
         updated = (
             self.session.query(CarListing)
             .filter(CarListing.is_active == True, CarListing.last_seen < cutoff)  # noqa: E712
@@ -187,17 +176,6 @@ class ListingRepository:
         """)).rowcount
         self.session.commit()
         return int(updated) + int(superseded)
-
-    def get_all_listings_df(self, days_back: int = 90) -> pd.DataFrame:
-        """Return all listings (including inactive) from the last N days."""
-        cutoff = datetime.utcnow() - timedelta(days=days_back)
-        query = self.session.query(CarListing).filter(CarListing.first_seen >= cutoff)
-
-        rows = [
-            {c.name: getattr(r, c.name) for c in CarListing.__table__.columns}
-            for r in query.all()
-        ]
-        return pd.DataFrame(rows)
 
     def count_active(self) -> int:
         v = (
@@ -216,7 +194,7 @@ class PredictionRepository:
 
     def save_predictions(self, predictions: list[dict]) -> None:
         """Upsert ML predictions for listings."""
-        now = datetime.utcnow()
+        now = utcnow()
 
         for pred in predictions:
             listing_id = pred.get("listing_id")
@@ -250,12 +228,9 @@ class PredictionRepository:
             .filter(
                 CarListing.is_active == True,  # noqa: E712
                 CarListing.price >= MIN_PRICE,
-                *([] if unrated else [Prediction.deal_score.isnot(None), Prediction.rating_basis.is_(None)]),  # no rough national ratings
+                *([] if unrated else [Prediction.deal_score.isnot(None)]),
             )
         )
-
-    def count_graded(self) -> int:
-        return int(self._graded(func.count(CarListing.id)).scalar() or 0)
 
     def get_top_deals(self, limit: int | None = 100, min_deal_score: float = 0.0,
                       include_unrated: bool = False) -> pd.DataFrame:
@@ -281,41 +256,8 @@ class PredictionRepository:
             row["comparables"] = pred.comparables
             row["typical_error_pct"] = pred.typical_error_pct
             row["cohort_median_price"] = pred.cohort_median_price
-            row["rating_basis"] = pred.rating_basis
 
             rows.append(row)
 
         return pd.DataFrame(rows)
 
-
-# ── Popularity ────────────────────────────────────────────────────────────────
-
-class PopularityRepository:
-    def __init__(self, session: Session):
-        self.session = session
-
-    def save_snapshot(self, snapshots: list[dict]) -> None:
-        for snap in snapshots:
-            self.session.add(PopularitySnapshot(**snap))
-        self.session.commit()
-        logger.info(f"Saved popularity snapshot: {len(snapshots)} cohorts")
-
-    def get_trending(self, top_n: int = 10) -> pd.DataFrame:
-        """Return the currently most popular make/model combinations."""
-        latest = self.session.query(func.max(PopularitySnapshot.snapshot_date)).scalar()
-        if not latest:
-            return pd.DataFrame()
-
-        results = (
-            self.session.query(PopularitySnapshot)
-            .filter(PopularitySnapshot.snapshot_date == latest)
-            .order_by(PopularitySnapshot.popularity_rank)
-            .limit(top_n)
-            .all()
-        )
-
-        rows = [
-            {c.name: getattr(r, c.name) for c in PopularitySnapshot.__table__.columns}
-            for r in results
-        ]
-        return pd.DataFrame(rows)

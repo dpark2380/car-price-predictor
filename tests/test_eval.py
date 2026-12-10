@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator
 
-from db.models import init_db, get_session, CarListing, Prediction, MIN_PRICE
+from db.models import init_db, get_session, CarListing, Prediction, MIN_PRICE, utcnow
 from db.repository import ListingRepository, PredictionRepository
 from ml.pipeline import (_vin_split, _vin_groups, _deal_score_from_prices, _deal_label, _hold_back,
                          _segment_errors, _segment_error_for,
@@ -32,7 +32,7 @@ def test_vin_split_disjoint():
 
 def test_price_floor():
     session = get_session(init_db("sqlite://"))
-    now = datetime.utcnow()
+    now = utcnow()
     for lid, price in (("cheap", MIN_PRICE - 1), ("ok", MIN_PRICE)):
         session.add(CarListing(listing_id=lid, vin=lid, price=price, year=2015, mileage=90_000,
                                make="honda", model="civic", last_seen=now, is_active=1))
@@ -42,7 +42,6 @@ def test_price_floor():
     assert list(ListingRepository(session).get_scoring_listings_df().listing_id) == ["ok"]
     preds = PredictionRepository(session)
     assert list(preds.get_top_deals(limit=None).listing_id) == ["ok"]  # stale sub-floor score hidden
-    assert preds.count_graded() == 1
 
 
 def test_deal_score_scales_with_segment_error():
@@ -185,13 +184,13 @@ def test_month_end_topup():
     old = runner.scrape_job, runner.month_total, runner.MONTHLY_CALL_BUDGET
     try:
         runner.scrape_job, runner.month_total, runner.MONTHLY_CALL_BUDGET = fake_scrape, lambda: used[0], 500
-        assert runner.month_end_topup(None, None, None, now=datetime(2026, 11, 29)) == 0  # not the last day
+        assert runner.month_end_topup(None, now=datetime(2026, 11, 29)) == 0  # not the last day
         used[0] = 451
-        assert runner.month_end_topup(None, None, None, now=datetime(2026, 11, 30)) == 3  # 451 -> 496
+        assert runner.month_end_topup(None, now=datetime(2026, 11, 30)) == 3  # 451 -> 496
         assert used[0] == 496
         runner.scrape_job = lambda *a: None   # calls not going out: one pass, then stop
         used[0] = 0
-        assert runner.month_end_topup(None, None, None, now=datetime(2026, 12, 31)) == 1
+        assert runner.month_end_topup(None, now=datetime(2026, 12, 31)) == 1
     finally:
         runner.scrape_job, runner.month_total, runner.MONTHLY_CALL_BUDGET = old
 
@@ -321,18 +320,6 @@ def test_autodev_photos_fill_once():
         else: os.environ["AUTODEV_API_KEY"] = saved[2]
 
 
-def test_price_history_records_changes():
-    from db.models import PriceHistory
-    session = get_session(init_db("sqlite://"))
-    repo = ListingRepository(session)
-    car = {"listing_id": "P1", "vin": "1HGCM82633A004352", "make": "Honda", "model": "Accord", "year": 2019}
-    repo.upsert_listings([{**car, "price": 12000}])
-    repo.upsert_listings([{**car, "price": 12000}])   # unchanged: no new row
-    repo.upsert_listings([{**car, "price": 11500}])
-    repo.upsert_listings([{**car}])                   # price missing: no row
-    assert [p for (p,) in session.query(PriceHistory.price).order_by(PriceHistory.id)] == [12000, 11500]
-
-
 def test_not_rated_without_comparables():
     assert not _is_rated(0, 50) and _is_rated(1, 50) and _is_rated(None)
     assert not _is_rated(1, 95) and not _is_rated(2, 10) and _is_rated(3, 95) and _is_rated(2, 15) and not _is_rated(2, 90)
@@ -355,6 +342,26 @@ def test_not_rated_without_comparables():
     assert out["alone"]["predicted_price"] > 0 and out["alone"]["comparables"] == 0
 
 
+def test_training_log_columns():
+    import tempfile
+    from pathlib import Path
+    from scheduler import runner
+    old = runner.LOGS_DIR
+    with tempfile.TemporaryDirectory() as d:
+        runner.LOGS_DIR = Path(d)
+        try:
+            path = Path(d) / "training_log.csv"
+            path.write_text("timestamp,relaxed_lasso_mae\n2026-01-01,1\n")   # a log from before the columns changed
+            runner.log_training({"selected_model": "blend", "metrics": {"blend": {"mae": 2650.04}, "linear": {"mae": 4000}}})
+            lines = path.read_text().splitlines()
+        finally:
+            runner.LOGS_DIR = old
+    header = lines[0].split(",")
+    assert "selected_mae" in header and "relaxed_lasso_mae" not in header and len(lines) == 3
+    row = dict(zip(header, lines[2].split(",")))
+    assert row["selected_model"] == "blend" and row["selected_mae"] == "2650.0" and row["xgb_mae"] == ""
+
+
 if __name__ == "__main__":
     test_not_rated_without_comparables()
     test_vin_split_disjoint()
@@ -374,5 +381,5 @@ if __name__ == "__main__":
     test_dealer_sites_round_trip_and_host()
     test_scrape_call_is_logged()
     test_autodev_photos_fill_once()
-    test_price_history_records_changes()
+    test_training_log_columns()
     print("ok")

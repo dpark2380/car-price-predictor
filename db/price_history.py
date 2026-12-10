@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 from db.models import VinPriceHistory
 
 # Earlier prices from the feed are junk-prone (a $999,900 ref_price on a $9,999 car). Believe only
-# changes of 1-40% of the larger of the two prices, up or down (api.py _reduced uses the same bounds for cuts).
+# changes of 1-40% of the larger of the two prices, up or down.
 MIN_CHANGE_PCT, MAX_CHANGE_PCT = 1, 40
 
 

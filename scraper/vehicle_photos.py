@@ -14,13 +14,13 @@ month_total() sums every provider and would eat the MarketCheck budget.
 
 import os
 import time
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import requests
 from dotenv import load_dotenv
 from loguru import logger
 
-from db.models import CarListing, VinPhoto
+from db.models import CarListing, VinPhoto, utcnow
 
 load_dotenv()
 API = "https://api.auto.dev/photos"
@@ -35,7 +35,7 @@ def fill_missing(session, max_calls: int) -> int:
         logger.info("AUTODEV_API_KEY not set: skipping photo lookups")
         return 0
 
-    retry_before = datetime.utcnow() - timedelta(days=RETRY_MISS_DAYS)
+    retry_before = utcnow() - timedelta(days=RETRY_MISS_DAYS)
     done = {v for (v,) in session.query(VinPhoto.vin)
             .filter((VinPhoto.found == 1) | (VinPhoto.fetched_at >= retry_before))}
     todo = list(dict.fromkeys(  # dedupe, keeping newest-first order
@@ -71,7 +71,7 @@ def fill_missing(session, max_calls: int) -> int:
             (session.query(CarListing)
              .filter(CarListing.vin == vin, (CarListing.photo_url.is_(None)) | (CarListing.photo_url == ""))
              .update({"photo_url": url}, synchronize_session=False))
-        session.merge(VinPhoto(vin=vin, found=int(bool(url)), fetched_at=datetime.utcnow()))
+        session.merge(VinPhoto(vin=vin, found=int(bool(url)), fetched_at=utcnow()))
         session.commit()
 
     logger.info(f"Auto.dev photos: {found} found in {calls} calls ({len(todo)} VINs without a photo)")

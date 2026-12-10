@@ -20,7 +20,7 @@ from collections import Counter
 from urllib.parse import urlparse
 
 from db.models import CarListing, EngineSpecs, VinSpecs, init_db, get_session
-from scraper.vehicle_specs import fuel_class, squish
+from scraper.vehicle_specs import config_key, fuel_class, squish
 
 MODEL = "claude-haiku-5-5"
 SYSTEM = (
@@ -127,7 +127,7 @@ def listed(session) -> Counter:
                                            .filter(CarListing.is_active == 1, CarListing.engine_size > 0)):
         fuel = fuel_class(fuel_type, powertrain)
         if year and make and model and fuel and vin and len(vin) == 17 and squish(vin) not in hp:
-            counts[(year, make.lower().strip(), model.lower().strip(), round(engine, 1), fuel)] += 1
+            counts[config_key(year, make, model, engine, fuel_type, powertrain)] += 1
     return counts
 
 

@@ -11,7 +11,7 @@ from collections import defaultdict
 
 from db.models import CarListing, EngineSpecs, init_db, get_session
 from scraper.data_ingest import mc_get, extract  # extract is also imported from here by tests/test_specs_search.py
-from scraper.vehicle_specs import fuel_class
+from scraper.vehicle_specs import config_key
 
 
 def main():
@@ -26,7 +26,7 @@ def main():
     for v, year, make, model, engine, fuel_type, powertrain in session.query(
             CarListing.vin, CarListing.year, CarListing.make, CarListing.model, CarListing.engine_size,
             CarListing.fuel_type, CarListing.powertrain_type).filter(CarListing.is_active == 1, CarListing.engine_size > 0):
-        k = (year, (make or "").lower().strip(), (model or "").lower().strip(), round(engine, 1), fuel_class(fuel_type, powertrain))
+        k = config_key(year, make, model, engine, fuel_type, powertrain)
         if k in rows and v and len(v) == 17:
             n[k] += 1
             vin.setdefault(k, v)

@@ -25,7 +25,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 
 from db.models import CarListing, EngineSpecs, VinSpecs, init_db, get_session
-from scraper.vehicle_specs import fuel_class, squish
+from scraper.vehicle_specs import config_key, squish
 
 DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "epa")
 PAGE = "https://www.epa.gov/compliance-and-fuel-economy-data/data-cars-used-testing-fuel-economy"
@@ -130,7 +130,7 @@ def main():
     for vin, year, make, model, engine, cyl, fuel_type, powertrain, drive in session.query(
             CarListing.vin, CarListing.year, CarListing.make, CarListing.model, CarListing.engine_size, CarListing.cylinders,
             CarListing.fuel_type, CarListing.powertrain_type, CarListing.drivetrain).filter(CarListing.is_active == 1):
-        key = (year, (make or "").lower().strip(), (model or "").lower().strip(), round(engine or 0, 1), fuel_class(fuel_type, powertrain))
+        key = config_key(year, make, model, engine or 0, fuel_type, powertrain)
         hp = vpic.get(squish(vin)) if vin and len(vin) == 17 else None
         have = hp or (stored[key].hp if key in stored else None)
         if args.check:

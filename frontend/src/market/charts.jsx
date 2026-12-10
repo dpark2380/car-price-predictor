@@ -381,9 +381,9 @@ export function Histogram({ bins, p25, median, p75, label }) {
 const MIN_DRAWN = 5;
 const monthIndex = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1;
 
-export function MonthlyMedians({ rows, minN, big, title, label, height }) {
+export function MonthlyMedians({ rows, minN, big, title, label }) {
   const drawn = rows.filter((r) => r.n >= MIN_DRAWN);
-  const H = height || (big ? 280 : 180);
+  const H = big ? 280 : 180;
   return (
     <Frame label={label} height={H} margin={{ l: 40, r: 6, t: title ? 30 : 16, b: big ? 42 : 24 }}>
       {(f) => {
@@ -420,49 +420,6 @@ export function MonthlyMedians({ rows, minN, big, title, label, height }) {
                 </g>
               );
             })}
-          </>
-        );
-      }}
-    </Frame>
-  );
-}
-
-// ── One price axis: a range with its median, this car, and the model's own number ──
-export function RangeBar({ lo, hi, median, price, modelNumber, modelRated, label }) {
-  return (
-    <Frame label={label} height={(W) => (W < 440 ? 238 : 196)} margin={{ l: 2, r: 8, t: 6, b: 26 }}>
-      {(f) => {
-        const vals = [lo, hi, price, modelNumber].filter((v) => v != null);
-        const { step } = niceTicks(Math.min(...vals), Math.max(...vals), 5);
-        const dlo = Math.max(0, Math.floor(Math.min(...vals) / step) * step - step), dhi = Math.ceil(Math.max(...vals) / step) * step + step;
-        const x = lin(dlo, dhi, f.x0, f.x1);
-        const { ticks } = niceTicks(dlo, dhi, Math.max(2, Math.floor(f.W / 90)));
-        const narrow = f.W < 440, rowH = narrow ? 64 : 52;
-        const row = (i, text, value, extra) => {
-          const y = f.y1 + 14 + i * rowH;
-          return {
-            y: y + (narrow && extra ? 32 : 18),
-            node: (
-              <g key={i}>
-                <text x={f.x0} y={y}>{text + "  "}<tspan className="lbl">{value}</tspan>{extra && !narrow ? <tspan>{"  " + extra}</tspan> : null}</text>
-                {extra && narrow && <text className="small" x={f.x0} y={y + 15}>{extra}</text>}
-              </g>
-            ),
-          };
-        };
-        const rows = [];
-        rows.push(row(0, "US middle half", `${usd(lo)} to ${usd(hi)}`, `median ${usd(median)}`));
-        rows.push(row(1, "This car", usd(price)));
-        if (modelNumber != null) rows.push(row(2, modelRated ? "Model estimate" : "Model's number", usd(modelNumber), modelRated ? null : "unverified"));
-        return (
-          <>
-            {ticks.map((t) => <line key={t} className="grid" x1={x(t)} x2={x(t)} y1={f.y1} y2={f.y0} />)}
-            <XAxis f={f} x={x} ticks={ticks} fmt={kusd} />
-            {rows.map((r) => r.node)}
-            <rect className="bar" x={x(lo)} width={Math.max(x(hi) - x(lo), 2)} y={rows[0].y - 3} height={6} rx={3} />
-            <line className="mark" x1={x(median)} x2={x(median)} y1={rows[0].y - 7} y2={rows[0].y + 7} />
-            <circle className="pt me" cx={x(price)} cy={rows[1].y} r={6} />
-            {modelNumber != null && <circle className={modelRated ? "pt" : "hollow"} cx={x(modelNumber)} cy={rows[2].y} r={6} />}
           </>
         );
       }}
@@ -510,7 +467,7 @@ export function GradeMix({ grades, showPct, label }) {
 }
 
 // ── Tables: the same figures as a chart, in a native disclosure that renders on first open ──
-export function Table({ head, rows, className, rowHead = true }) {
+export function Table({ head, rows, className }) {
   return (
     <div className="scroll">
       <table className={className}>
@@ -520,7 +477,7 @@ export function Table({ head, rows, className, rowHead = true }) {
         <tbody>
           {rows.map((r, i) => (
             <tr key={i} className={r.cls}>
-              {r.cells.map((c, j) => (rowHead && j === 0 ? <th key={j} scope="row">{c}</th> : <td key={j} className={head[j]?.cls}>{c}</td>))}
+              {r.cells.map((c, j) => (j === 0 ? <th key={j} scope="row">{c}</th> : <td key={j} className={head[j]?.cls}>{c}</td>))}
             </tr>
           ))}
         </tbody>
@@ -529,11 +486,11 @@ export function Table({ head, rows, className, rowHead = true }) {
   );
 }
 
-export function TableDisclosure({ head, rows, summary = "Show as table" }) {
+export function TableDisclosure({ head, rows }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="tbl" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>{summary}</summary>
+      <summary>Show as table</summary>
       {open && <Table head={head} rows={rows} />}
     </details>
   );

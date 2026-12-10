@@ -1,7 +1,7 @@
 """
-scheduler/runner.py — Runs scrape → train → score → popularity once, then exits.
+scheduler/runner.py — Runs scrape → train → score once, then exits.
 
-No flag runs all four; --scrape-only / --train-only / --score-only run one;
+No flag runs all three; --scrape-only / --train-only / --score-only run one;
 --specs backfills detail-page specs from NHTSA.
 Scheduling lives outside this script (launchd, see deploy/macmini/).
 """
@@ -9,6 +9,7 @@ Scheduling lives outside this script (launchd, see deploy/macmini/).
 import argparse
 import csv
 import os
+import shutil
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,10 +17,10 @@ from pathlib import Path
 from loguru import logger
 
 from db.models import init_db, get_session
-from db.repository import ListingRepository, PredictionRepository, PopularityRepository
+from db.repository import ListingRepository, PredictionRepository
 from db.validation import run_validation
 from scraper.api_usage import NY_TZ, month_total
-from scraper.data_ingest import scrape_search, CALLS_PER_TARGET, MONTHLY_CALL_BUDGET
+from scraper.data_ingest import scrape_search, CALLS_PER_TARGET, MONTHLY_CALL_BUDGET, TARGET_PARAMS
 from scraper import dealer_sites, vehicle_photos, vehicle_specs
 from ml import pipeline
 from env_utils import env_int
@@ -48,13 +49,23 @@ PHOTOS_DAILY_CALLS = env_int("PHOTOS_DAILY_CALLS", 30)
 # ── Persistent run logging ────────────────────────────────────────────────────
 
 def _append_csv(path: Path, row: dict) -> None:
-    """Append one row to a CSV log, writing headers on first write."""
+    """Append one row to a CSV log, writing headers on first write. If the
+    columns changed, the file is rewritten under the new header (columns no
+    longer logged are dropped; the old file is kept as <name>.bak)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_header = not path.exists()
-    with open(path, "a", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=row.keys())
-        if write_header:
+    old = None
+    if path.exists():
+        with open(path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            if reader.fieldnames != list(row):
+                old = list(reader)
+        if old is not None:
+            shutil.copy(path, path.with_name(path.name + ".bak"))
+    with open(path, "a" if path.exists() and old is None else "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(row), extrasaction="ignore")
+        if old is not None or f.tell() == 0:
             writer.writeheader()
+            writer.writerows(old or [])
         writer.writerow(row)
 
 
@@ -82,9 +93,9 @@ def log_training(result: dict) -> None:
         "train_rows":         result.get("train_rows", ""),
         "test_rows":          result.get("test_rows", ""),
         "selected_model":     result.get("selected_model", ""),
+        "selected_mae":       m(result.get("selected_model"), "mae"),
         # per-candidate MAE
         "linear_mae":         m("linear", "mae"),
-        "relaxed_lasso_mae":  m("relaxed_lasso", "mae"),
         "rf_mae":             m("rf", "mae"),
         "xgb_mae":            m("xgb", "mae"),
         # XGB detail
@@ -108,28 +119,13 @@ def log_validation(counts: dict) -> None:
 
 # ── Jobs ──────────────────────────────────────────────────────────────────────
 
-def load_targets(path: str = "config/search_targets.json") -> list[dict]:
-    import json
-    with open(path, "r", encoding="utf-8") as f:
-        return [t for t in json.load(f) if t.get("enabled", True)]
-
-
-def scrape_job(
-    repo: ListingRepository,
-    pred_repo: PredictionRepository,
-    pop_repo: PopularityRepository,
-):
+def scrape_job(repo: ListingRepository):
     logger.info("▶ Scrape job starting")
-    targets = load_targets()
     total_new = 0
     total_upd = 0
     target_names = []
 
-    for target in targets:
-        name = target.get("name")
-        if not name:
-            continue
-
+    for name in TARGET_PARAMS:
         logger.info(f"  Scraping: {name}")
         listings = scrape_search(search_target=name) or []
         if listings:
@@ -147,7 +143,7 @@ def scrape_job(
     log_scrape(total_new, total_upd, total_active, target_names)
 
 
-def month_end_topup(repo, pred_repo, pop_repo, now: datetime | None = None) -> int:
+def month_end_topup(repo, now: datetime | None = None) -> int:
     """
     On the last day of the month (New York time, like the usage counter),
     repeat the scrape until the monthly budget can't fit another pass, so
@@ -157,12 +153,12 @@ def month_end_topup(repo, pred_repo, pop_repo, now: datetime | None = None) -> i
     now = now or datetime.now(NY_TZ)
     if (now + timedelta(days=1)).month == now.month:
         return 0
-    per_pass = CALLS_PER_TARGET * len(load_targets())
+    per_pass = CALLS_PER_TARGET * len(TARGET_PARAMS)
     passes = 0
     while passes < 20 and month_total() + per_pass <= MONTHLY_CALL_BUDGET:
         before = month_total()
         logger.info(f"▶ Month-end top-up pass {passes + 1} ({MONTHLY_CALL_BUDGET - before} calls left)")
-        scrape_job(repo, pred_repo, pop_repo)
+        scrape_job(repo)
         passes += 1
         if month_total() == before:  # no call went out (API down?): don't spin
             break
@@ -179,25 +175,11 @@ def score_job(repo: ListingRepository, pred_repo: PredictionRepository):
         logger.warning("No listings to score")
         return
 
-    predictions = pipeline.score_listings(df, repo.get_market_stats()) or []
+    predictions = pipeline.score_listings(df) or []
     if predictions:
         pred_repo.save_predictions(predictions)
 
     logger.info("▶ Score job done")
-
-
-def popularity_job(repo: ListingRepository, pop_repo: PopularityRepository):
-    logger.info("▶ Popularity job starting")
-    df = repo.get_active_listings_df()
-    if df.empty:
-        logger.warning("No active listings for popularity snapshot")
-        return
-
-    cohorts = pipeline.update_popularity_snapshot(df) or []
-    if cohorts:
-        pop_repo.save_snapshot(cohorts)
-
-    logger.info("▶ Popularity job done")
 
 
 def ml_train_job(repo: ListingRepository):
@@ -245,13 +227,11 @@ def run_all(engine):
     session = get_session(engine)
     repo = ListingRepository(session)
     pred = PredictionRepository(session)
-    pop = PopularityRepository(session)
     try:
-        scrape_job(repo, pred, pop)
-        month_end_topup(repo, pred, pop)
+        scrape_job(repo)
+        month_end_topup(repo)
         ml_train_job(repo)
         score_job(repo, pred)
-        popularity_job(repo, pop)
         try:
             dealer_check_job(repo)
         except Exception as e:  # never fail the run over a link check
@@ -286,7 +266,7 @@ def main():
         repo = ListingRepository(session)
         try:
             if args.scrape_only:
-                scrape_job(repo, PredictionRepository(session), PopularityRepository(session))
+                scrape_job(repo)
             elif args.train_only:
                 ml_train_job(repo)
             elif args.specs:

@@ -107,6 +107,9 @@ export const driveFuel = (d) => [d.drivetrain, FUEL_LABELS[d.fuel]].filter(Boole
 export const showFees = (d) => d.fees > 0 && d.price_includes_fees !== 1;
 export const Certified = () => <span className="pill pill-cert">Certified</span>;
 
+// A left click with no modifier key. Other clicks (new tab, new window) are left to the browser.
+export const isPlainClick = (e) => !(e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0);
+
 // Days since our scraper last saw the ad live (0 = in the latest run).
 export const daysSinceSeen = (deal) =>
   deal.last_seen ? Math.max(0, Math.floor((Date.now() - new Date(`${deal.last_seen}T00:00:00Z`)) / 86400000)) : null;
@@ -137,7 +140,7 @@ export function ListingCard({ deal, href, onOpen, level = 3 }) {
           <a
             href={href}
             onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              if (!isPlainClick(e)) return;
               e.preventDefault();
               onOpen(deal);
             }}
@@ -150,7 +153,7 @@ export function ListingCard({ deal, href, onOpen, level = 3 }) {
         <div className="card-price num">{fmt$(deal.price)}{showFees(deal) && <span className="card-fees"> + fees</span>}</div>
         {deal.deal_score == null ? <div className="card-value">{NOT_RATED_WHY}</div> : <>
           <div className={`card-market num ${vm.cls}`}>{vm.text}</div>
-          <div className="card-value num">Market value {fmt$(deal.predicted_price)}{deal.rating_basis && " · rough rating"}</div>
+          <div className="card-value num">Market value {fmt$(deal.predicted_price)}</div>
           <PriceBar score={deal.deal_score} captions={false} />
         </>}
         <div className="card-specs">

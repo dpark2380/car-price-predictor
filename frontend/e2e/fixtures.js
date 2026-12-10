@@ -45,7 +45,7 @@ const MODEL_PAGE = {
 const CAR = {
   vin: "4T1B11HK5KU123456", listing_id: "b2", url: "https://dealer.example/b2", year: 2019, make: "Toyota", model: "Camry", trim: "SE",
   price: 21000, mileage: 40000, dealer_name: "Test Motors", location_city: "Denver", location_state: "CO", days_on_market: 20, days_in_listing: 20,
-  first_seen: "2026-11-01", deal_score: 55, rating_basis: null, comparables: 12, typical_error_pct: 6, predicted_price: 21500, model_number: 21500, market: null,
+  first_seen: "2026-11-01", deal_score: 55, rating_basis: null, comparables: 12, typical_error_pct: 6, predicted_price: 21500, model_number: 21500,
   history: [{ date: "2026-10-01", price: 22000, miles: 40000, seller: "Test Motors", source: "scrape" }, { date: "2026-10-20", price: 21000, miles: 40000, seller: "Test Motors", source: "scrape" }],
   has_full_history: false,
   cohort: { n: 8, p25: 19000, p50: 21000, p75: 23000, prices: [18000, 19000, 20000, 21000, 21000, 22000, 23000, 25000] },
@@ -61,7 +61,7 @@ const CARD = {
   },
   live: {
     cars_listed: 100, grades: { great: 5, good: 20, fair: 50, high: 15, over: 5, nr: 5 },
-    not_rated: { no_comparables: 4, thin_extreme_score: 1, unknown: 0, rated_from_national: 0 },
+    not_rated: { no_comparables: 4, thin_extreme_score: 1, unknown: 0 },
     gap_by_comparables: [{ band: "0", n: 10, median_abs_gap_pct: 14 }, { band: "30+", n: 30, median_abs_gap_pct: 6 }],
   },
 };

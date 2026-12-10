@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import (
     create_engine, Column, String, Integer, Float,
     DateTime, Text, Index, UniqueConstraint, text
@@ -8,6 +8,12 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 from env_utils import env_int
 
 Base = declarative_base()
+
+
+def utcnow() -> datetime:
+    """Naive UTC now, as the stored DateTime columns hold (datetime.utcnow is deprecated)."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
 
 class CarListing(Base):
     __tablename__ = "car_listings"
@@ -69,8 +75,8 @@ class CarListing(Base):
     location_city  = Column(String)
     location_state = Column(String)
     location_zip   = Column(String)
-    first_seen     = Column(DateTime, default=datetime.utcnow)
-    last_seen      = Column(DateTime, default=datetime.utcnow)
+    first_seen     = Column(DateTime, default=utcnow)
+    last_seen      = Column(DateTime, default=utcnow)
     days_listed    = Column(Integer, default=0)
     is_active      = Column(Integer, default=1)
     photo_url      = Column(Text)   # first listing photo (https), shown on the dashboard
@@ -79,17 +85,6 @@ class CarListing(Base):
         Index("ix_make_model", "make", "model"),
         Index("ix_active", "is_active"),
     )
-
-# One row per listing id, written when it is first seen or its price changes
-# (ListingRepository.upsert_listings). A dealer's price cut arrives under a new
-# listing id, so no listing has ever held 2 rows; nothing but a test reads this.
-# The per-car history lives in VinPriceHistory.
-class PriceHistory(Base):
-    __tablename__ = "price_history"
-    id         = Column(Integer, primary_key=True, autoincrement=True)
-    listing_id = Column(String, index=True, nullable=False)
-    price      = Column(Float, nullable=False)
-    seen_at    = Column(DateTime, default=datetime.utcnow)
 
 class VinPriceHistory(Base):
     """One point per change of a car's asking price or odometer, keyed by VIN (db/price_history.py).
@@ -112,29 +107,13 @@ class Prediction(Base):
     deal_score      = Column(Float)
     deal_label      = Column(String)
     model_version   = Column(String)
-    scored_at       = Column(DateTime, default=datetime.utcnow)
+    scored_at       = Column(DateTime, default=utcnow)
     # deal_score is NULL ("Not rated") when ml.pipeline._is_rated says so. These three are
     # NULL on rows scored before they were added.
     comparables         = Column(Integer)
     typical_error_pct   = Column(Float)
     cohort_median_price = Column(Float)
-    # "national" = a rough rating from US-wide MarketStats (ml.pipeline._national_score), not the model's; NULL otherwise.
-    rating_basis        = Column(String)
-
-class PopularitySnapshot(Base):
-    __tablename__ = "popularity_snapshots"
-    id              = Column(Integer, primary_key=True, autoincrement=True)
-    snapshot_date   = Column(DateTime, default=datetime.utcnow)
-    year            = Column(Integer)
-    make            = Column(String)
-    model           = Column(String)
-    popularity_rank = Column(Integer)
-    active_listings = Column(Integer)
-    avg_price       = Column(Float)
-    median_price    = Column(Float)
-    avg_mileage     = Column(Float)
-    avg_days_listed = Column(Float)
-    sold_last_7d    = Column(Integer, default=0)
+    # The table still holds a rating_basis column, unused since rough national ratings were removed.
 
 # Free NHTSA specs for the listing detail page (scraper/vehicle_specs.py), raw
 # JSON. ponytail: never refreshed; NHTSA data rarely changes. Add a max age if
@@ -143,7 +122,7 @@ class VinSpecs(Base):
     __tablename__ = "vin_specs"
     squish     = Column(String, primary_key=True)   # VIN chars 1-8 + 10
     data       = Column(Text)                       # vPIC fields, {} if none
-    fetched_at = Column(DateTime, default=datetime.utcnow)
+    fetched_at = Column(DateTime, default=utcnow)
 
 # Auto.dev photo lookups (scraper/vehicle_photos.py), so a VIN is asked about
 # once, not nightly. found=0 rows are retried after RETRY_MISS_DAYS.
@@ -151,7 +130,7 @@ class VinPhoto(Base):
     __tablename__ = "vin_photos"
     vin        = Column(String, primary_key=True)
     found      = Column(Integer, nullable=False)    # 1 = photo_url filled from Auto.dev
-    fetched_at = Column(DateTime, default=datetime.utcnow)
+    fetched_at = Column(DateTime, default=utcnow)
 
 class ModelSpecs(Base):
     __tablename__ = "model_specs"
@@ -161,7 +140,7 @@ class ModelSpecs(Base):
     model      = Column(String, nullable=False)     # lowercase
     dims       = Column(Text)                       # Canadian spec groups
     ratings    = Column(Text)                       # rated variants
-    fetched_at = Column(DateTime, default=datetime.utcnow)
+    fetched_at = Column(DateTime, default=utcnow)
     __table_args__ = (UniqueConstraint("year", "make", "model"),)
 
 
@@ -180,7 +159,7 @@ class EngineSpecs(Base):
     zero_to_sixty = Column(Float)                    # seconds; set only when two sites quote it within 0.5 s
     sources     = Column(Text)                       # JSON [{url, quote}] backing hp/torque
     raw         = Column(Text)                       # model answer + cited text, for audit
-    fetched_at  = Column(DateTime, default=datetime.utcnow)
+    fetched_at  = Column(DateTime, default=utcnow)
     __table_args__ = (UniqueConstraint("year", "make", "model", "engine_size", "fuel"),)
 
 
@@ -189,7 +168,7 @@ class VinHistory(Base):
     rows is NULL while the call is in flight or after it failed; either way it counts toward ON_DEMAND_PER_DAY."""
     __tablename__ = "vin_history"
     vin        = Column(String, primary_key=True)
-    fetched_at = Column(DateTime, default=datetime.utcnow)
+    fetched_at = Column(DateTime, default=utcnow)
     rows       = Column(Text)
 
 
@@ -197,23 +176,8 @@ class VinOptions(Base):
     """On-demand MarketCheck NeoVIN decode extract for one VIN (api.py /api/options): factory options, sticker price, hp/torque/0-60."""
     __tablename__ = "vin_options"
     vin        = Column(String, primary_key=True)
-    fetched_at = Column(DateTime, default=datetime.utcnow)
+    fetched_at = Column(DateTime, default=utcnow)
     data       = Column(Text)   # NULL as in VinHistory.rows
-
-
-class MarketStats(Base):
-    """US-wide asking prices for a make/model/year (scripts/market_stats_backfill.py), shown for cars we can't rate."""
-    __tablename__ = "market_stats"
-    id            = Column(Integer, primary_key=True, autoincrement=True)
-    make          = Column(String, nullable=False)   # as in car_listings
-    model         = Column(String, nullable=False)
-    year          = Column(Integer, nullable=False)
-    listing_count = Column(Integer)
-    price_median  = Column(Float)
-    price_p25     = Column(Float)
-    price_p75     = Column(Float)
-    fetched_at    = Column(DateTime, default=datetime.utcnow)
-    __table_args__ = (UniqueConstraint("make", "model", "year"),)
 
 
 DB_PATH = "sqlite:///car_intel.db"

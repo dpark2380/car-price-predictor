@@ -1,4 +1,5 @@
 import { Fragment, createContext, useContext } from "react";
+import { isPlainClick } from "../components/ui";
 
 // The shell supplies navigate(path); links stay real hrefs so middle-click and copy work.
 export const NavContext = createContext((path) => { window.location.assign(path); });
@@ -10,7 +11,7 @@ export function Link({ to, children, className, ...rest }) {
       href={to}
       className={className}
       onClick={(e) => {
-        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+        if (!isPlainClick(e)) return;
         e.preventDefault();
         navigate(to);
       }}

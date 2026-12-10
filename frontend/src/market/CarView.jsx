@@ -2,8 +2,8 @@ import { useEffect, useState } from "react";
 import { DealPill, daysOnSale } from "../components/ui";
 import { fmtN } from "../utils/format";
 import { getJson, marketPath, useApi } from "./api";
-import { DotStrip, MilesChart, RangeBar, StepChart, Table, TableDisclosure } from "./charts";
-import { carName, day, dayMonth, dayMonthYear, kusd, num, plural, signedPct, usd } from "./format";
+import { DotStrip, MilesChart, StepChart, Table, TableDisclosure } from "./charts";
+import { carName, day, dayMonth, dayMonthYear, num, plural, signedPct, usd } from "./format";
 import { Crumbs, ErrorBox, KeyFacts, Section, Skeleton, Src } from "./parts";
 
 const SOURCE = { scrape: "nightly scrape", ref: "dealer's earlier price", marketcheck: "MarketCheck" };
@@ -34,19 +34,17 @@ function CarPage({ car, reload }) {
 
   const name = `${car.year} ${carName(car.make, car.model)}`;
   const rated = car.deal_score != null;
-  const national = car.rating_basis === "national";
   const points = car.history.map((h) => ({ t: day(h.date), price: h.price, miles: h.miles, seller: h.seller, source: h.source }));
   const first = points[0], last = points[points.length - 1];
   const endT = Math.max(Date.now(), last ? last.t : 0);
   const one = points.length < 2;
   const err = car.typical_error_pct;
-  const estimate = rated && !national ? car.predicted_price : null;
+  const estimate = rated ? car.predicted_price : null;
   const diff = !one ? car.price - first.price : null;
   const milesDiff = !one && first.miles != null && last.miles != null ? last.miles - first.miles : null;
   const since = last ? dayMonth(last.t) : car.first_seen ? dayMonth(day(car.first_seen)) : null;
   const dom = car.days_on_market != null ? daysOnSale({ days_listed: car.days_on_market, last_seen: car.last_seen }) : null; // same count as the listing page
   const atDealer = car.dos_active != null && dom != null && Math.abs(dom - car.dos_active) >= 7 ? car.dos_active : null;
-  const m = car.market;
   const hasMiles = new Set(points.filter((p) => p.miles != null).map((p) => p.miles)).size > 1;
   const sources = [...new Set(points.map((p) => p.source))];
   const meta = [car.mileage != null && `${fmtN(car.mileage)} mi`, [car.dealer_name, [car.location_city, car.location_state].filter(Boolean).join(", ")].filter(Boolean).join(", "), `VIN ${car.vin}`].filter(Boolean);
@@ -55,11 +53,8 @@ function CarPage({ car, reload }) {
   const facts = [
     { k: "Asking price", v: usd(car.price), s: since && `since ${since}` },
     rated
-      ? national
-        ? { k: "US median", v: usd(car.predicted_price), s: m && `${num(m.count)} listed across the US` }
-        : { k: "Model estimate", v: usd(car.predicted_price), s: err != null && `usual error ±${err.toFixed(1)}%` }
+      ? { k: "Model estimate", v: usd(car.predicted_price), s: err != null && `usual error ±${err.toFixed(1)}%` }
       : car.model_number != null && { k: "Model's number", v: usd(car.model_number), cls: "unv", s: <span className="pill pill-high">Unverified</span> },
-    !rated && m && { k: "US middle half", v: `${kusd(m.p25)} to ${kusd(m.p75)}`, s: `${num(m.count)} listed, median ${usd(m.median)}` },
     !one && {
       k: "Since first seen",
       v: diff === 0 ? "No change" : `${diff < 0 ? "−" : "+"}${usd(Math.abs(diff))}`,
@@ -67,9 +62,7 @@ function CarPage({ car, reload }) {
       s: `${signedPct((diff / first.price) * 100)} since ${dayMonth(first.t)}${milesDiff ? `, ${milesDiff > 0 ? "+" : "−"}${num(Math.abs(milesDiff))} mi` : ""}`,
     },
     dom != null && { k: "On the market", v: `${num(dom)} days`, s: atDealer != null ? `${num(atDealer)} at this dealer` : null },
-  ];
-  // Four tiles at most: drop the last when a rated, unrated and market combination gives five.
-  const tiles = facts.filter(Boolean).slice(0, 4);
+  ].filter(Boolean);
 
   const chartLabel = `Step chart of asking price for one ${name} from ${first ? dayMonthYear(first.t) : ""} to ${dayMonthYear(endT)}: ${points.map((p) => `${usd(p.price)} on ${dayMonth(p.t)}`).join(", ")}.${estimate != null ? ` Model estimate ${usd(estimate)}${err != null ? ` with a usual error of ${err.toFixed(1)}%` : ""}.` : ""}`;
 
@@ -100,8 +93,7 @@ function CarPage({ car, reload }) {
 
       <section className="panel section first" aria-label="Summary">
         <DealPill score={car.deal_score} />
-        {national && <p className="note">Rough rating</p>}
-        <KeyFacts items={tiles} />
+        <KeyFacts items={facts} />
       </section>
 
       <Section id="car-h1" title="Price history" src={sources.includes("marketcheck") ? "own DB, MarketCheck" : "own DB"}>
@@ -159,23 +151,6 @@ function CarPage({ car, reload }) {
                 { cells: ["This car", usd(car.price)] },
               ]}
             />
-          </div>
-        </Section>
-      )}
-
-      {m && (
-        <Section id="car-h3" title="Where the asking price sits" src="MarketCheck">
-          <div className="panel fig">
-            <RangeBar
-              lo={m.p25} hi={m.p75} median={m.median} price={car.price}
-              modelNumber={car.model_number} modelRated={rated && !national}
-              label={`One price axis: the US middle half for used ${plural(name)}, ${usd(m.p25)} to ${usd(m.p75)} with median ${usd(m.median)}; this car at ${usd(car.price)}${car.model_number != null ? `; the model's ${rated && !national ? "estimate" : "unverified number"} at ${usd(car.model_number)}` : ""}.`}
-            />
-            <dl className="facts tight">
-              <dt>{plural(name)} at other dealers, our data</dt><dd className="num">{num(car.comparables ?? 0)}</dd>
-              <dt>{plural(name)} we hold</dt><dd className="num">{num(nCoh ?? 1)}</dd>
-              <dt>{plural(name)} listed in the US</dt><dd className="num">{num(m.count)}</dd>
-            </dl>
           </div>
         </Section>
       )}

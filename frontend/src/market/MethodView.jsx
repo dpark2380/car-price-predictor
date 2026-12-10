@@ -4,7 +4,7 @@ import { Bars, GradeMix, Table, TableDisclosure } from "./charts";
 import { GRADES, dayMonthYear, day, num, pct, signedPct, usd } from "./format";
 import { ErrorBox, Fig, KeyFacts, Section, Skeleton, Src } from "./parts";
 
-const MODEL_NAMES = { linear: "Linear", relaxed_lasso: "Relaxed lasso", rf: "Random forest", xgb: "XGBoost", blend: "Blend" };
+const MODEL_NAMES = { linear: "Linear", rf: "Random forest", xgb: "XGBoost", blend: "Blend" };
 const BAND_NAMES = { "0": "None", "1-2": "1 or 2", "3-9": "3 to 9", "10-29": "10 to 29", "30+": "30 or more" };
 
 const INPUTS = [

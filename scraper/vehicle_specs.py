@@ -55,6 +55,12 @@ def fuel_class(fuel_type: str | None, powertrain: str | None) -> str | None:
     return "hybrid" if (powertrain or "") in ("HEV", "PHEV", "MHEV") or "electric" in f else "gas"
 
 
+def config_key(year, make, model, engine, fuel_type, powertrain) -> tuple:
+    """EngineSpecs key for one listing: (year, make, model, engine, fuel)."""
+    return (year, (make or "").lower().strip(), (model or "").lower().strip(), round(engine, 1),
+            fuel_class(fuel_type, powertrain))
+
+
 def _blank(v) -> bool:
     return v is None or str(v).strip() in ("", "nan", "None", "Not Applicable", "Not Rated")
 
@@ -185,9 +191,10 @@ def sheet_for(session, listing_id: str):
     listing = {c.name: getattr(car, c.name) for c in CarListing.__table__.columns}
     vin = json.loads(vin_row.data) if vin_row else {}
     if car.engine_size and car.make and car.model:
+        year, make, model, engine, fuel = config_key(
+            car.year, car.make, car.model, car.engine_size, car.fuel_type, car.powertrain_type)
         found = session.query(EngineSpecs).filter_by(
-            year=car.year, make=car.make.lower().strip(), model=car.model.lower().strip(),
-            engine_size=round(car.engine_size, 1), fuel=fuel_class(car.fuel_type, car.powertrain_type)).first()
+            year=year, make=make, model=model, engine_size=engine, fuel=fuel).first()
         if found and found.hp and not vin.get("EngineHP"):  # only values two sites agree on (scripts/specs_search_backfill.py)
             vin = {**vin, "EngineHP": found.hp, "EngineTorque": found.torque}
         if found and found.zero_to_sixty:
