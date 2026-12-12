@@ -127,7 +127,7 @@ score  = 50 + 40 × 1.5 / 3 = 70.0
       <Section id="me-h3" title="Accuracy">
         <div className="two">
           <Fig title="Usual error by price and comparables" src={`training log, ${date}`}>
-            <div className="scroll">
+            <div className="scroll" tabIndex={0} role="region" aria-label="Usual error table">
               <table className="heat">
                 <thead>
                   <tr>

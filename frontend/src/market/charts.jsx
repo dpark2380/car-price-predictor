@@ -351,6 +351,7 @@ export function Histogram({ bins, p25, median, p75, label }) {
         const xmax = bins[bins.length - 1].lo + w5, bw = (f.x1 - f.x0) / bins.length;
         const x = lin(0, xmax, f.x0, f.x1), y = lin(0, yt.ticks[yt.ticks.length - 1], f.y0, f.y1);
         const xt = niceTicks(0, xmax, Math.max(2, Math.floor(f.W / 90)));
+        xt.ticks = xt.ticks.filter((t) => t <= xmax); // niceTicks rounds past the axis end
         const topBin = bins.find((b) => b.n === maxN);
         return (
           <>

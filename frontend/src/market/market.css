@@ -3,7 +3,7 @@
 .crumbs a:hover { color: var(--ink); text-decoration: underline; }
 .view-head { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 24px; }
 .view-head p { color: var(--muted); margin-top: 6px; max-width: 70ch; }
-.keyfacts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 24px; margin-top: 20px; }
+.keyfacts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 20px 24px; margin-top: 20px; }
 @media (max-width: 860px) { .keyfacts { grid-template-columns: 1fr 1fr; } }
 .keyfacts dt { font-size: 13px; color: var(--muted); }
 .keyfacts dd { font-family: var(--font-display); font-size: 22px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
@@ -92,7 +92,7 @@ h3.mini { font-size: 14px; font-weight: 600; }
 .tip b { font-weight: 600; }
 .market details.tbl { margin-top: 10px; font-size: 13px; }
 .market details.tbl summary { cursor: pointer; color: var(--muted); width: fit-content; padding: 4px 0; }
-.scroll { overflow-x: auto; }
+.scroll { overflow-x: auto; scrollbar-width: thin; } /* visible, so a cut-off table reads as scrollable */
 .market table { border-collapse: collapse; width: 100%; font-size: 14px; }
 .market th, .market td { text-align: right; padding: 9px 10px; border-top: 1px solid var(--rule); white-space: nowrap; }
 .market th:first-child, .market td:first-child { text-align: left; padding-left: 0; }

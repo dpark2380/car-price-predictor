@@ -1,7 +1,7 @@
 import { fmtN } from "../utils/format";
 
 export { fmt$ as usd } from "../utils/format";
-export const kusd = (v) => `$${Math.round(v / 1000)}k`;
+export const kusd = (v) => `$${Math.round(v / 100) / 10}k`; // $27.5k, not a rounded $28k
 export const num = (v) => (v == null ? "—" : fmtN(Math.round(v)));
 export const pct = (v, d = 1) => (v == null ? "—" : `${v.toFixed(d)}%`);
 export const signedPct = (v, d = 1) => (v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(d)}%`);

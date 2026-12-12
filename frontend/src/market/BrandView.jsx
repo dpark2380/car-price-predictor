@@ -14,7 +14,7 @@ const gapHead = { text: "Gap to estimate" };
 
 export function BrandsTable({ rows }) {
   return (
-    <div className="scroll">
+    <div className="scroll" tabIndex={0} role="region" aria-label="Brands table">
       <table>
         <thead>
           <tr>
@@ -97,7 +97,7 @@ export function BrandView({ make: makeIn }) {
 
       <Section id="br-h1" title="Models" src="own DB">
         <div className="panel">
-          <div className="scroll">
+          <div className="scroll" tabIndex={0} role="region" aria-label="Models table">
             <table>
               <thead>
                 <tr>
