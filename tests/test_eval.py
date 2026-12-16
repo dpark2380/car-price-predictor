@@ -257,7 +257,8 @@ def test_dealer_sites_round_trip_and_host():
     from scraper import dealer_sites as ds
     path = Path(tempfile.mkdtemp()) / "sites.json"
     assert ds.load_down(path) == set()                      # no check yet: hide nothing
-    ds.save_down(["dead.example"], 3, path)
+    for _ in range(ds.DOWN_AFTER):
+        ds.save_down(["dead.example"], 3, path)
     assert ds.load_down(path) == {"dead.example"}
     assert ds.host_of("https://www.dead.example/cars/1?x=2") == "www.dead.example"
     assert ds.host_of(None) is None and ds.host_of("not a url") is None

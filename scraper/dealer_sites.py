@@ -4,7 +4,7 @@ scraper/dealer_sites.py — which dealer websites are reachable.
 A listing's "View on the dealer's website" link is useless when the dealer's
 whole site is down, which a live check found for about a quarter of dealer
 sites. The pipeline checks each dealer host once a day (a TCP connect, no
-page fetch) and the API hides listings on hosts that are down. Training is
+page fetch) and the API hides listings on hosts down 3 checks in a row. Training is
 unaffected: this only changes what the public site shows.
 """
 
@@ -49,13 +49,25 @@ def find_down(hosts: set[str]) -> list[str]:
     return sorted(h for h, ok in retry.items() if not ok)
 
 
+DOWN_AFTER = 3  # failed daily checks in a row before a host is hidden
+
+
 def save_down(down: list[str], checked: int, path: Path = DEALER_SITES_PATH) -> None:
-    _atomic_write(path, {"checked_at": datetime.now(timezone.utc).isoformat(), "hosts_checked": checked, "down": down})
+    """Count failed checks in a row per host; one success clears a host. A file
+    from before the counts existed keeps the hosts it listed hidden."""
+    try:
+        old = json.loads(path.read_text())
+        counts = old.get("fail_count") or dict.fromkeys(old.get("down", []), DOWN_AFTER - 1)
+    except (OSError, ValueError, AttributeError):
+        counts = {}
+    counts = {h: counts.get(h, 0) + 1 for h in down}
+    _atomic_write(path, {"checked_at": datetime.now(timezone.utc).isoformat(), "hosts_checked": checked,
+                         "fail_count": counts, "down": sorted(h for h, n in counts.items() if n >= DOWN_AFTER)})
 
 
 def load_down(path: Path = DEALER_SITES_PATH) -> set[str]:
-    """Hosts found down by the last check; empty if there was none."""
+    """Hosts down for DOWN_AFTER checks in a row; empty if there was no check."""
     try:
         return set(json.loads(path.read_text()).get("down", []))
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         return set()
