@@ -22,9 +22,9 @@ test("fromUrlParams falls back on bad or missing values, and ignores the home pa
 test("toUrl drops empty values and round-trips through fromUrlParams", () => {
   expect(toUrl("results", EMPTY)).toBe("/listings");
   expect(toUrl("home", {})).toBe("/");
-  const filters = { ...EMPTY, make: "toyota", body: "SUV", year_from: "2018", miles_to: "50000", grade: 3, color: "red,blue", reduced: "1" };
+  const filters = { ...EMPTY, make: "toyota", body: "SUV", year_from: "2018", miles_to: "50000", grade: 3, color: "red,blue", reduced: "1", drivetrain: "awd", fuel: "hybrid" };
   const url = toUrl("results", filters);
-  expect(url).toBe("/listings?make=toyota&body=SUV&year_from=2018&miles_to=50000&grade=3&reduced=1&color=red%2Cblue");
+  expect(url).toBe("/listings?make=toyota&body=SUV&year_from=2018&miles_to=50000&grade=3&reduced=1&drivetrain=awd&fuel=hybrid&color=red%2Cblue");
   expect(parse(url.split("?")[1]).filters).toEqual(filters);
   const est = { make: "mazda", model: "cx-5", trim: "Touring", year: "2020", mileage: "30000" };
   expect(parse(toUrl("estimator", est).split("?")[1], "estimator").est).toEqual(est);
@@ -36,4 +36,5 @@ test("apiQuery maps URL names to the API's and the grade to its lowest score", (
     "make=bmw&min_price=5000&max_price=20000&max_miles=75000&has_photo=1&min_score=65"
   );
   expect(apiQuery({ ...EMPTY, grade: 5 })).toBe("min_score=90");
+  expect(apiQuery({ ...EMPTY, drivetrain: "4wd", fuel: "diesel" })).toBe("drivetrain=4wd&fuel=diesel");
 });

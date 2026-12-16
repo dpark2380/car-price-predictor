@@ -4,7 +4,7 @@ import { API, marketPath as marketUrl } from "./market/api";
 import { carName, plural } from "./market/format";
 import { dealTier } from "./utils/scoreColor";
 import { PATHS } from "./urls";
-import { Certified, DealPill, Gallery, ListingCard, NOT_RATED_WHY, PriceBar, STALE_DAYS, daysOnSale, driveFuel, showFees, vsMarket } from "./components/ui";
+import { Certified, DealPill, Gallery, ListingCard, NOT_RATED_WHY, PriceBar, STALE_DAYS, daysOnSale, FUEL_LABELS, showFees, vsMarket } from "./components/ui";
 
 // Dealer colour names arrive in any case ("GRAY", "isle of man green"): title case them, small joining words lower.
 const colourName = (s) => s.replace(/\*+$/, "").toLowerCase().replace(/(^|[\s/-])([a-z]+)/g, (m, sep, w, i) => sep + (i && /^(of|and|the|de|on|with|in)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)));
@@ -76,6 +76,10 @@ export default function ListingView({ deal, listingId, loadingDeals, deals, onBr
   const dealerKind = { franchise: "Franchise dealer", independent: "Independent dealer" }[deal.dealer_type];
   const dealerLine = [dealerKind, deal.stock_no && `Stock ${deal.stock_no}`].filter(Boolean).join(" · ");
   const rated = deal.deal_score != null;
+  // "4WD · 5.0L 8-cyl · Gas · 2 doors" from whichever parts the listing has; seats only on SUVs and vans.
+  const engine = [deal.engine_size && `${Number(deal.engine_size).toFixed(1)}L`, deal.cylinders && `${deal.cylinders}-cyl`].filter(Boolean).join(" ");
+  const facts = [deal.drivetrain, engine, FUEL_LABELS[deal.fuel], deal.doors && `${deal.doors} doors`,
+    deal.seats && /suv|van/i.test(deal.body_type || "") && `${deal.seats} seats`].filter(Boolean).join(" · ");
   const comps = deals
     .filter((d) => d.listing_id !== deal.listing_id && d.make === deal.make && d.model === deal.model && Math.abs(d.year - deal.year) <= 1 && d.mileage != null)
     .sort((a, b) => Math.abs(a.mileage - deal.mileage) - Math.abs(b.mileage - deal.mileage))
@@ -101,7 +105,7 @@ export default function ListingView({ deal, listingId, loadingDeals, deals, onBr
           {deal.is_certified === 1 && <Certified />}
           <h1 id="listing-title" style={{ marginTop: 10 }}>{name}</h1>
           <div className="card-sub">{[deal.trim, normalizeBodyType(deal.body_type)].filter((v) => v && v !== "Unknown").join(", ")}</div>
-          {driveFuel(deal) && <div className="card-sub">{driveFuel(deal)}</div>}
+          {facts && <div className="card-sub">{facts}</div>}
           <div className="card-price num">{fmt$(deal.price)}</div>
           {showFees(deal) && <div className="fees num">Plus {fmt$(deal.fees)} dealer fees</div>}
           {rated ? <>

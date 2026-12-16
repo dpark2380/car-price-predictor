@@ -132,6 +132,19 @@ test("More filters is closed at first; a colour filter shows as a chip and narro
   await expect(page).toHaveURL(/color=black/);
 });
 
+test("a drivetrain filter narrows the list and the URL, and the listing shows its facts line", async ({ page }) => {
+  await page.goto("/listings");
+  await page.getByRole("button", { name: /^More filters/ }).click();
+  await page.getByRole("button", { name: "Drivetrain Any drivetrain" }).click();
+  await page.getByRole("option", { name: "AWD" }).click();
+  await expect(page.getByText("Cars with no drivetrain, fuel or colour listed are hidden")).toBeVisible();
+  await page.getByRole("button", { name: "Show 1 car" }).click();
+  await expect(page.getByRole("status")).toHaveText("1 results");
+  await expect(page).toHaveURL(/drivetrain=awd/);
+  await page.getByRole("link", { name: "2020 Honda Accord" }).click();
+  await expect(page.getByText("AWD · 2.0L 4-cyl · Hybrid · 4 doors", { exact: true })).toBeVisible(); // a sedan: no seats
+});
+
 test("a shared price-check link shows its car and progress while data loads", async ({ page }) => {
   // Hold the full listings list so the dropdown options aren't there yet.
   await page.route("http://localhost:5001/api/deals?min_score=0", async (route) => {

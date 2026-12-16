@@ -47,6 +47,22 @@ def test_filter_validation():
     assert c.get("/api/deals/count?drivetrain=AWD,4wd&fuel=gas&color=black&min_year=2018&max_miles=90000&has_photo=1").status_code == 200
 
 
+def test_drivetrain_and_fuel_filters_hide_cars_without_the_field():
+    rows = [{"listing_id": "a", "drivetrain": "AWD", "fuel": "hybrid", "deal_score": 90}, {"listing_id": "b", "drivetrain": "4WD", "fuel": "gas", "deal_score": 80},
+            {"listing_id": "c", "drivetrain": "FWD", "fuel": None, "deal_score": 70}, {"listing_id": "d", "drivetrain": None, "fuel": "gas", "deal_score": 60}]
+    real, api._deal_records = api._deal_records, lambda version: rows
+    try:
+        c = api.app.test_client()
+        ids = lambda q: [r["listing_id"] for r in c.get("/api/deals?" + q).get_json()]
+        assert ids("drivetrain=awd") == ["a"] and ids("drivetrain=awd,4wd") == ["a", "b"] and ids("drivetrain=rwd") == []
+        assert ids("fuel=gas") == ["b", "d"] and ids("drivetrain=awd,4wd&fuel=gas") == ["b"]
+        assert ids("") == ["a", "b", "c", "d"]
+    finally:
+        api._deal_records = real
+    e = api._extras({"engine_size": 5.0, "cylinders": 8.0, "doors": 2, "seats": None})
+    assert (e["engine_size"], e["cylinders"], e["doors"], e["seats"]) == (5.0, 8, 2, None)
+
+
 def test_featured_is_stable_and_paged():
     rows = [{"listing_id": f"L{i}", "photo_url": "u" if i % 4 else None, "deal_score": 80 if i % 5 else 20, "deal_label": "x"} for i in range(60)]
     real, api._deal_records = api._deal_records, lambda version: rows

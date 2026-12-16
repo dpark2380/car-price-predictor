@@ -181,7 +181,9 @@ def _extras(c):
             "is_certified": si(g("is_certified")), "stock_no": ss(g("stock_no")),
             "dos_active": si(g("dos_active") if si(g("dos_active")) is not None else g("dom_active")),   # days at this dealer's site, whichever source has it
             "dealer_website": ss(g("dealer_website")), "dealer_msa_code": ss(g("dealer_msa_code")),
-            "overall_length": sf(g("overall_length"))}
+            "overall_length": sf(g("overall_length")),
+            # older columns, about two thirds filled: the listing page's facts line
+            "engine_size": sf(g("engine_size")), "cylinders": si(g("cylinders")), "doors": si(g("doors")), "seats": si(g("seats"))}
 
 
 @functools.lru_cache(maxsize=1)

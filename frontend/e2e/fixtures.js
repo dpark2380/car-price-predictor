@@ -9,7 +9,8 @@ const deal = (id, over) => ({
 });
 
 const DEALS = [
-  deal("a1", { year: 2020, make: "Honda", model: "Accord", price: 18000, predicted_price: 22000, savings: 4000, deal_score: 95, photo_url: "https://img.example/a1.jpg", drivetrain: "AWD", color_family: "black", exterior_color: "BLACK" }),
+  deal("a1", { year: 2020, make: "Honda", model: "Accord", price: 18000, predicted_price: 22000, savings: 4000, deal_score: 95, photo_url: "https://img.example/a1.jpg", drivetrain: "AWD", color_family: "black", exterior_color: "BLACK",
+    fuel: "hybrid", engine_size: 2, cylinders: 4, doors: 4, seats: 5 }),
   deal("b2", { year: 2019, make: "Toyota", model: "Camry", vin: "4T1B11HK5KU123456", price: 21000, predicted_price: 21500, savings: 500, deal_score: 55, photo_url: "https://img.example/b2.jpg" }),
   deal("c3", { year: 2018, make: "Toyota", model: "Corolla", price: 16000, predicted_price: 14000, savings: -2000, deal_score: 20, body_type: "Hatchback" }),
 ];
@@ -22,6 +23,7 @@ const filtered = (q) => DEALS.filter((d) =>
   (!q.get("min_score") || d.deal_score >= Number(q.get("min_score"))) &&
   (!q.get("has_photo") || d.photo_url) &&
   (!q.get("color") || q.get("color").split(",").includes(d.color_family)) &&
+  (!q.get("fuel") || q.get("fuel").split(",").includes(d.fuel)) &&
   (!q.get("drivetrain") || q.get("drivetrain").split(",").includes((d.drivetrain || "").toLowerCase())));
 
 const MAKES = [{ make: "Toyota", n: 120, median_price: 21000, median_gap_pct: -0.4, median_dom: 60 }, { make: "Honda", n: 80, median_price: 18000, median_gap_pct: 0.2, median_dom: 70 }];
