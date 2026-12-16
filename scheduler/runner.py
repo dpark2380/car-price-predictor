@@ -188,6 +188,11 @@ def ml_train_job(repo: ListingRepository):
     counts = run_validation(repo.session)
     logger.info("Data validation: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
     log_validation(counts)
+    # Other counts are rows training_listings_v already drops, or scoring
+    # leftovers; a VIN repeated inside the view itself would leak across folds.
+    if counts.get("training_duplicate_vins"):
+        logger.error(f"Skipping training: training_duplicate_vins={counts['training_duplicate_vins']} (must be 0)")
+        return
 
     # All training filters live in the training_listings_v SQL view
     # (db/models.py); recently-delisted listings stay in — their data is
