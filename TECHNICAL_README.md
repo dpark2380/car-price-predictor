@@ -75,11 +75,11 @@ The forward stagewise math still applies — the residuals being fit are just $|
 M (`n_estimators`) and eta (`learning_rate`) are not independent. A small eta needs many trees to converge; a large eta converges with fewer trees but may overshoot. Tuning them separately produces suboptimal results — the joint search finds the true optimum on the efficient frontier.
 
 ```python
-_param_grid = {
-    "model__learning_rate": [0.01, 0.03, 0.05, 0.1],
+param_grid = {
+    "model__learning_rate": [0.01, 0.03, 0.05, 0.1, 0.15, 0.2],
     "model__n_estimators":  [500, 1000, 1500, 2000],
 }
-# 4×4 = 16 combinations × 5-fold CV = 80 fits
+# 6×4 = 24 combinations × 5-fold CV = 120 fits
 ```
 
 **Phase 2 — Early stopping to find true optimal M:**
@@ -92,7 +92,7 @@ XGBRegressor(n_estimators=3000, early_stopping_rounds=50, ...)
 
 The `best_iteration` from early stopping becomes the final `n_estimators`.
 
-**Result:** Grid search consistently finds `learning_rate=0.1` is optimal. Early stopping then finds the precise M for the current dataset size.
+**Result:** The chosen `learning_rate` is logged per run (`xgb_lr` in `logs/training_log.csv`). Early stopping then finds the precise M for the current dataset size.
 
 ---
 
@@ -166,7 +166,7 @@ This means $x_i$ in $b(x_i, \gamma_m)$ is the transformed, imputed, one-hot-enco
 - A large seller's own cars can't set the "market" its listings are judged against
 - At inference, the same rule applies against the saved training rows (`cohort_ref` in the payload)
 
-**Comparable-sales price** (`comp_price`) sits beside it: the inverse-distance-weighted price of the 8 nearest same make/model cars by year, mileage / 20k and trim (a different trim counts as 2 years apart), from other dealers only. Only the xgb model for cars predicted at $10k and up uses it (section 14.11).
+**Comparable-sales price** (`comp_price`) sits beside it: the inverse-distance-weighted price of the 8 nearest same make/model cars by year, mileage / 20k and trim (a different trim counts as 2 years apart), from other dealers only. Linear and RF use it for every car; XGBoost and the blend use it only for cars predicted at $10k and up (section 14.11).
 
 **Post-Training Calibration** is also not in the theory:
 
@@ -184,7 +184,7 @@ After training, we compute the median systematic bias on the validation split (i
 |---|---|---|
 | `objective` | `reg:squarederror` (MSE) | `reg:squarederror` on log price |
 | `n_estimators` (M) | 500 | **grid-searched** over [500, 1000, 1500, 2000] then early-stopped |
-| `learning_rate` (eta) | 0.1 | **grid-searched** over [0.01, 0.03, 0.05, 0.1] |
+| `learning_rate` (eta) | 0.1 | **grid-searched** over [0.01, 0.03, 0.05, 0.1, 0.15, 0.2] |
 | `max_depth` | 3 | **6** |
 | `subsample` | 0.7 | 0.8 |
 | `colsample_bytree` | 1.0 | **0.7** |
@@ -382,7 +382,7 @@ Replaced `lambda_1se` with a `max_features=150` hard cap. Start from `lambda_min
 | Random Forest | $3,232 | $5,478 | $3,967 | $2,965 |
 | XGBoost | **$2,864** | **$4,880** | **$3,641** | **$2,582** |
 
-The order matches theory exactly: Relaxed LASSO sits between linear and RF. It is 14% better than plain linear (drops noise features) but 28% worse than RF (cannot capture nonlinear interactions). Its value is interpretability, not accuracy — XGBoost is always selected as the production model.
+The order matches theory exactly: Relaxed LASSO sits between linear and RF. It is 14% better than plain linear (drops noise features) but 28% worse than RF (cannot capture nonlinear interactions). Its value was interpretability, not accuracy — it was never selected.
 
 ---
 
@@ -472,17 +472,12 @@ XGBRegressor(
 )
 ```
 
-### 13.3 Relaxed LASSO backward elimination
-
-The R notes show one further step after the initial OLS refit: backward elimination to remove predictors with high p-values. This could be added to our `RelaxedLasso` class to produce an even sparser final model. Not implemented yet — adds complexity and our current dataset is large enough that LassoCV is already selective.
-
-### 13.4 Summary of Remaining Opportunities
+### 13.3 Summary of Remaining Opportunities
 
 | Improvement | Expected Impact | Implementation Effort |
 |---|---|---|
 | Gamma + depth rebalance | Medium — reduce noisy deep splits | Low (add to grid search) |
 | `colsample_bylevel` | Low-Medium — stronger decorrelation | Very low |
-| Relaxed LASSO backward elimination | Low — marginal sparsity improvement | Medium |
 
 ---
 
@@ -656,29 +651,30 @@ Routing uses the model's predicted price, not the asking price: a listing's own 
 | 2026-04-28 | 6,982 | Relaxed LASSO (144 features) | $4,138 | Interpretability candidate |
 | 2026-04-30 | 7,410 | XGB grid search + early stop | $2,786 | Prior best |
 | 2026-04-30 | 7,415 | XGB grid search + early stop | $2,966 | 429 rate limit hit trucks/SUVs mid-run |
-| 2026-06-17 | 11,457 | XGB grid search + early stop | **$2,753** | Best result to date, n=1,439; lr=0.15. Per-tier: <$10k $1,513 / $10-20k $1,955 / $20-35k $2,147 / $35-60k $3,771 / >$60k $8,250 |
+| 2026-06-17 | 11,457 | XGB grid search + early stop | $2,753 | n=1,439; lr=0.15. Per-tier: <$10k $1,513 / $10-20k $1,955 / $20-35k $2,147 / $35-60k $3,771 / >$60k $8,250. Random split, not comparable with VIN-grouped rows below |
+| 2026-12-15 | 30,850 | Blend (selected) | **$2,516** | VIN-grouped 64/16/20 split, 6,170 test cars; val $2,477. XGB $2,603, RF $2,845, linear $4,155 |
 
 ---
 
 ## 16. Limitations
 
-### 16.1 What $2,753 MAE Actually Means in Practice
+### 16.1 What $2,516 MAE Actually Means in Practice
 
-MAE measures the average absolute dollar error across the test set. In isolation this number looks acceptable, but it is heteroscedastic — the error is not uniform across price tiers. The figures below are the **actual per-tier MAE** measured on the held-out test set (run `20260617_0328`, 2,292 test rows), not the overall MAE divided by tier price:
+MAE measures the average absolute dollar error across the test set. In isolation this number looks acceptable, but it is heteroscedastic — the error is not uniform across price tiers. The figures below are the **actual per-tier MAE** measured on the held-out test set (model `20261215_2312`, 6,170 test cars, from `models/model_card.json`), not the overall MAE divided by tier price:
 
-| Price tier | Test MAE | Error as % of tier price | Test n |
+| Price tier | Test MAE | Median abs % error | Test n |
 |---|---|---|---|
-| <$10k | $1,513 | ~20% | 306 |
-| $10–20k | $1,955 | ~12% | 559 |
-| $20–35k | $2,147 | ~8% | 789 |
-| $35–60k | $3,771 | ~8% | 492 |
-| >$60k | $8,250 | ~11% | 146 |
+| <$10k | $1,475 | 15.7% | 792 |
+| $10–20k | $1,786 | 8.4% | 1,791 |
+| $20–35k | $2,245 | 6.1% | 2,132 |
+| $35–60k | $3,680 | 5.9% | 1,187 |
+| >$60k | $7,474 | 6.8% | 268 |
 
-The error in **dollars** rises monotonically with price (cheap cars are easy to value to within a couple thousand; a $90k car is not). But the error as a **percentage of price** is U-shaped: worst at the bottom (~20% on sub-$10k cars, where a few thousand dollars is a large fraction of the price) and at the very top (~11% on >$60k, where cohorts are sparse and options/condition dominate), and best in the **mainstream $20–60k band at ~8%**. The model is most reliable exactly where most of the inventory sits.
+The error in **dollars** rises monotonically with price (cheap cars are easy to value to within a couple thousand; a $90k car is not). But the error as a **percentage of price** is U-shaped: worst at the bottom (~16% on sub-$10k cars, where a few thousand dollars is a large fraction of the price), higher again at the very top (~7% on >$60k, where cohorts are sparse and options/condition dominate), and best in the **mainstream $20–60k band at ~6%**. The model is most reliable exactly where most of the inventory sits.
 
-Note: it is tempting to quote the overall MAE ($2,753) against every tier — e.g. "$2,753 / $20,000 ≈ 14%." That is wrong. The model does not make a flat $2,753 error in the $20–35k band; it makes ~$2,147 there (8%). Always quote the per-tier MAE, not the overall MAE rescaled.
+Note: it is tempting to quote the overall MAE ($2,516) against every tier — e.g. "$2,516 / $20,000 ≈ 13%." That is wrong. The model does not make a flat $2,516 error in the $20–35k band; its median error there is 6.1%. Always quote the per-tier MAE, not the overall MAE rescaled.
 
-Additionally, MAE is measured on a held-out test set of ~1,400 listings — a single 80/20 split. The variance between runs on the same dataset is $150–400 depending on which listings land in the test set. The "true" generalization error is a distribution, not a single number.
+Additionally, MAE is measured on a held-out test set of 6,170 cars — a single VIN-grouped split. The variance between runs on the same dataset is $150–400 depending on which listings land in the test set. The "true" generalization error is a distribution, not a single number.
 
 ---
 
@@ -703,7 +699,6 @@ The single biggest gap between this model and production-quality used car pricin
 A car with full options can command 10–20% more than a base-trim version of the same model/year/mileage. Without options data, the model averages across both and is wrong for both. This is likely the primary reason individual predictions look off — two cars that look identical to the model (same make/model/year/mileage) can have a $3,000–5,000 genuine price difference due to options.
 
 **Other missing signals:**
-- Color (silver/white/black are easier to sell, commanding a slight premium; unusual colors discount)
 - Certified Pre-Owned status (CPO commands 5–15% premium over equivalent non-CPO)
 - Days on market (a listing sitting for 90 days at the same price is almost certainly overpriced relative to the model's estimate)
 - Private seller vs dealer (our data is dealer-only; private listings typically run 5–10% cheaper)
@@ -712,14 +707,14 @@ A car with full options can command 10–20% more than a base-trim version of th
 
 ### 16.3 Data Volume and Cohort Sparsity
 
-At ~7,400 listings, many (make, model, year) cohorts have very few examples. The `cohort_median_price` feature — our strongest signal — degrades for rare vehicles because a median of 2–3 observations is noisy.
+At 30,850 unique cars in the training pool, many (make, model, year) cohorts still have very few examples. The `cohort_median_price` feature — our strongest signal — degrades for rare vehicles because a median of 2–3 observations is noisy.
 
 Vehicles most affected:
 - **Exotic/ultra-luxury** (Bentley, Aston Martin, Lamborghini): sub-$100k examples are rare, the cohort median is unstable, and these were genuinely hard to price even with perfect features
 - **Discontinued models** (Pontiac Firebird, VW EuroVan, Dodge Viper): few recent listings, prices driven by collector demand which the model cannot capture
 - **Very new model years**: limited training examples, the model extrapolates from older years
 
-The Relaxed LASSO coefficient table actually reveals this problem clearly — the top OLS coefficients are dominated by exactly these rare, high-value models (560 series, EuroVan, Viper) where sparse data inflates coefficient estimates.
+The old Relaxed LASSO coefficient table (section 11) revealed this problem clearly — the top OLS coefficients are dominated by exactly these rare, high-value models (560 series, EuroVan, Viper) where sparse data inflates coefficient estimates.
 
 ---
 
@@ -731,7 +726,7 @@ All scraped listings are from western US markets (California, Pacific Northwest,
 - **Luxury vehicles** carry different premiums in major metro areas vs secondary markets
 - **Electric vehicles** have different demand profiles in California (high EV adoption) vs the national average
 
-The `state` and `zip3` features partially account for regional variation but have very low permutation importance (~0.005–0.013) because the training data doesn't have enough cross-regional examples for the model to learn regional adjustments reliably.
+The `state` and `zip3` features partially account for regional variation but have low permutation importance (shuffling them adds $429 to validation MAE, against $8,426 for the comparables features; `importance` in `models/model_card.json`) because the training data doesn't have enough cross-regional examples for the model to learn regional adjustments reliably.
 
 ---
 
@@ -750,17 +745,17 @@ A listing flagged as "overpriced" may simply be priced for a market the model wa
 
 ### 16.6 Single Train/Test Split Variance
 
-Historical MAE figures below come from a single 80/20 split with `random_state=42`. Since 2026-09-29 the split is train/val/test (64/16/20) grouped by VIN, with selection and calibration on val; current figures are in `outputs/holdout_metrics.json`. The variance between runs on the same dataset — purely from which listings land in the test set — is $150–400 in MAE. This means:
+Historical MAE figures below come from a single 80/20 split with `random_state=42`. Since 2026-09-29 the split is train/val/test (64/16/20) grouped by VIN, with selection and calibration on val; current figures are in `models/model_card.json`. The variance between runs on the same dataset — purely from which listings land in the test set — is $150–400 in MAE. This means:
 
 - The difference between a $2,786 run and a $2,966 run on the same day (April 30) is partly real (different dataset from the 429 rate limit) and partly split noise
-- Reported MAE should be interpreted as a band, not a precise figure: currently "approximately $3,500–3,900" around the $3,678 run. Figures before the VIN dedup (roughly $2,700–3,200) were flattered by duplicate VINs leaking across the split and are not comparable
+- Reported MAE should be interpreted as a band, not a precise figure: the current run is $2,516 (blend, 6,170 test cars). Figures before the VIN dedup (roughly $2,700–3,200) were flattered by duplicate VINs leaking across the split and are not comparable
 - Cross-validation of the final model (not just the grid search) would give a more reliable estimate
 
 ---
 
 ### 16.7 Deal Score Reliability
 
-The deal score maps the gap between predicted and actual price to a 0–100 scale. Given the model's MAE of ~$2,753, a car priced exactly at market value (true score = 50) could be predicted anywhere from roughly 40–60.
+The deal score maps the gap between predicted and actual price to a 0–100 scale. Given the model's MAE of ~$2,516, a car priced exactly at market value (true score = 50) could be predicted anywhere from roughly 40–60.
 
 **Practical implication:** the deal score is most reliable at the extremes. A score of 85+ genuinely indicates an unusually good deal; a score of 15 or lower genuinely indicates an overpriced listing. Scores in the 40–60 range ("fair price") should be treated as noise — the model cannot reliably distinguish "exactly at market" from "slightly above or below market" given its current error level.
 
@@ -773,7 +768,7 @@ In order of expected impact:
 | Fix | Expected MAE reduction | Difficulty |
 |---|---|---|
 | Add condition/options data (VIN decode or manual flags) | Large (~$500–1,000) | High — requires different data source |
-| Grow dataset to 20k+ listings | Moderate (~$300–500) | Medium — time + API budget |
+| Grow dataset beyond the current 30k cars | Moderate (~$300–500) | Medium — time + API budget |
 | Expand to national geographic coverage | Moderate (~$200–400) | Low — add eastern US zips once data volume supports it |
 | Add days-on-market as a feature | Small (~$100–200) | Low — data already captured, just not used |
 | Cross-validate final model | No MAE change — better error estimates | Low |

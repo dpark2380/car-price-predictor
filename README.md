@@ -4,7 +4,7 @@ Car Intel pulls live used car listings from the MarketCheck API, trains a model 
 
 ## Results
 
-Four candidates are trained on the same features and the same split: linear regression, random forest, XGBoost and a blend (XGBoost under $10k, the mean of XGBoost, CatBoost and LightGBM above). The table below predates the blend and still shows a relaxed lasso, a candidate that has since been removed.
+Four candidates are trained on the same features and the same split: linear regression, random forest, XGBoost and a blend (XGBoost under $10k, the mean of XGBoost, CatBoost and LightGBM above).
 
 How they're evaluated (`_vin_split` and `train` in `ml/pipeline.py`, `training_pool_v` in `db/models.py`):
 - Rows come from the `training_pool_v` SQL view: price $3k-100k, mileage 0-400k, `days_listed` <= 365, last seen within 180 days, and one row per VIN (the latest snapshot). Dealers relist the same car under a new listing id, usually after a price cut, so without this the test set contains near-identical twins of training cars.
@@ -12,22 +12,33 @@ How they're evaluated (`_vin_split` and `train` in `ml/pipeline.py`, `training_p
 - The test split is used once, for reporting. The model is selected on validation MAE, and the bias-correction offset (`log_calibration`, median log residual) is fit on validation.
 - Target: `log1p(price)`, converted back with `expm1` minus the calibration offset, as production serves it.
 
-Held-out test results, from [`outputs/holdout_metrics.json`](outputs/holdout_metrics.json), produced by `scripts/holdout_audit.py` (9,605 unique cars as of 2026-10-15; 6,147 train, 1,537 val, 1,921 test). Median abs % error is `median(|pred - true| / true)`. Price segments filter on the true asking price.
+Held-out test results, from `models/model_card.json`, which every retrain writes and `/api/model-card` serves (model `20261215_2312`: 30,850 unique cars; 19,744 train, 4,936 val, 6,170 test). Median abs % error is `median(|pred - true| / true)`. Price segments filter on the true asking price.
 
-| Model | Val MAE | Test MAE | Median abs % error | $20-35k (n=622) | < $10k (n=222) |
-|---|---|---|---|---|---|
-| Linear | $5,763 | $5,528 | 15.1% | 13.3% | 29.1% |
-| Relaxed Lasso | $5,157 | $5,069 | 13.8% | 11.2% | 22.3% |
-| Random Forest | $3,958 | $3,968 | 9.6% (95% CI 8.9-10.4) | 8.0% (7.0-9.2) | 20.1% |
-| XGBoost (selected) | $3,413 | $3,363 | 8.2% (95% CI 7.6-8.7) | 6.8% (6.2-7.5) | 13.2% |
+| Model | Val MAE | Test MAE |
+|---|---|---|
+| Linear | $4,159 | $4,155 |
+| Random Forest | $2,854 | $2,845 |
+| XGBoost | $2,555 | $2,603 |
+| Blend (selected) | $2,477 | $2,516 |
 
-CIs are percentile bootstraps over the test set (2,000 resamples). XGBoost is selected for its lowest validation MAE. It also has the lowest test error in every segment but over $60k. Its margin over Random Forest is significant: the paired bootstrap CI for the difference in median error is -2.2 to -0.8 points overall and -2.2 to -0.2 points in the $20-35k segment. XGBoost averages 5 seeds and uses squared error on the log price (see `TECHNICAL_README.md` 14.2 and 14.9).
+The blend on the test set, by asking price:
+
+| Asking price | Test n | Median abs % error | MAE | Within 10% |
+|---|---|---|---|---|
+| Under $10k | 792 | 15.7% | $1,475 | 33.8% |
+| $10-20k | 1,791 | 8.4% | $1,786 | 56.2% |
+| $20-35k | 2,132 | 6.1% | $2,245 | 69.8% |
+| $35-60k | 1,187 | 5.9% | $3,680 | 70.9% |
+| Over $60k | 268 | 6.8% | $7,474 | 66.8% |
+| All | 6,170 | 7.4% (95% CI 7.2-7.7) | $2,516 | 61.3% |
+
+The CI is a percentile bootstrap over the test set (2,000 resamples). The blend is selected for its lowest validation MAE. XGBoost averages 5 seeds and uses squared error on the log price (see `TECHNICAL_README.md` 14.2 and 14.9).
 
 Caveats:
 - The target is the dealer's asking price, not the price the car sells for, so "error" means distance from the asking price.
 - This is one random split of cars listed over the same period, not a time-ordered backtest. It measures how well the model values current inventory; it says nothing about forecasting future prices.
-- Segment n is small (254 cars under $10k), and the scheduled job retrains on newer data every run, so the live model's error will drift from these figures. Re-run the script to refresh them.
-- The database is not committed (MarketCheck data), so the numbers reproduce only from the same DB snapshot. `rows_sha256` in the results file fingerprints the rows that were evaluated.
+- Segment n is small (268 cars over $60k), and the scheduled job retrains on newer data every run, so the live model's error will drift from these figures. Each retrain rewrites the model card.
+- The database and model are not committed (MarketCheck data), so the numbers reproduce only from the same DB snapshot. `scripts/holdout_audit.py` re-runs the evaluation and writes `outputs/holdout_metrics.json`, with `rows_sha256` fingerprinting the rows it evaluated.
 
 Earlier versions of this README reported much lower error figures. Those are retracted: they came from re-splitting a live database with a random, non-VIN-grouped split, which put training cars (and relisted twins of them) into the test set.
 
@@ -74,11 +85,13 @@ Storage (`db/models.py`, `db/repository.py`) is a SQLite database accessed throu
 
 | Table | Holds |
 |---|---|
-| `car_listings` | One row per listing, upserted by `listing_id`; stale listings are marked inactive, not deleted |
+| `car_listings` | One row per listing, upserted by `listing_id`; stale listings are marked inactive, not deleted (54,899 rows, 30,769 active, 41,898 distinct VINs on 2026-12-17) |
 | `vin_price_history` | One point per change of a car's price or miles, keyed by VIN, from the nightly scrape, the feed's earlier price (`ref`) and `scripts/backfill_price_history.py`; the Market car page's chart |
 | `predictions` | Every scoring run's predicted price, deal score and model version |
 | `vin_specs`, `model_specs` | Cached NHTSA data, per VIN pattern and per year/make/model |
 | `vin_photos` | Which VINs Auto.dev was asked about, and whether it had a photo |
+| `engine_specs` | Horsepower and torque found by web search (`scripts/specs_search_backfill.py`) |
+| `vin_history`, `vin_options` | On-demand MarketCheck listing history and options decode for one VIN (`/api/history`, `/api/options`) |
 
 The scheduled run (`scheduler/runner.py`) does the scrape, validation, training, scoring and enrichment steps in order. It then purges the Cloudflare cache so the site shows the new data, and pings healthchecks.io, which sends an email if a run is late or fails. In production a launchd daemon starts it daily (see Running in production below).
 
@@ -86,7 +99,7 @@ Modeling (`ml/pipeline.py`) builds engineered features (vehicle age, mileage tra
 
 The API (`api.py`) is a Flask app that reads from SQLite and the saved model to serve deals, spec sheets, stats and on-demand predictions.
 
-The website (`frontend/src/car-intel-dashboard.jsx`) is a React app with four views, each with its own URL: home (search and top deals), listings (filters and sort), one listing (photo, price grade, facts, spec sheet, similar cars) and price check (an estimate and range for any make, model, year and mileage). Shared components live in `frontend/src/components/`. Colours, fonts and motion timings are tokens in `frontend/src/theme.css`, which defines a light and a dark theme. It calls the API at `REACT_APP_API_URL` (defaults to `http://localhost:5001/api`).
+The website (`frontend/src/car-intel-dashboard.jsx`) is a React app with four views, each with its own URL: home (search and top deals), listings (filters and sort), one listing (photo, price grade, facts, spec sheet, similar cars) and price check (an estimate and range for any make, model, year and mileage). The Market pages (`frontend/src/market/`) cover brands, models, single cars (`/car/<vin>`) and how the model works. Shared components live in `frontend/src/components/`. Colours, fonts and motion timings are tokens in `frontend/src/theme.css`, which defines a light and a dark theme. It calls the API at `REACT_APP_API_URL` (defaults to `http://localhost:5001/api`).
 
 ### Running in production
 
@@ -98,7 +111,7 @@ The pipeline and the API run unattended on an always-on Mac mini as macOS Launch
 | API | `com.carintel.api` | `api.py` under gunicorn on 127.0.0.1:5001, restarted if it exits; public at https://cars-api.danielpark.fyi through a Cloudflare Tunnel |
 | Website | Cloudflare Pages | https://cars.danielpark.fyi, rebuilt on every push to `main` |
 
-Each run makes up to 15 MarketCheck calls (5 each for cars, pickups and SUVs, around one of 28 rotating western-US zip codes, newest listings first), about 450 a month. The free plan stops at 500, and so does the scraper's monthly budget (`MARKETCHECK_MONTHLY_BUDGET`); a run that reaches it carries on with the data it has. On the last day of the month (New York time) the run repeats the scrape until the budget is spent, so calls the daily runs left unused (~50 a month, more after downtime) aren't wasted. A full run takes about 2.5 minutes: ~17 s of MarketCheck calls, ~2 min to grid-search and train the four models plus the 5 out-of-fold models, and a few seconds to rescore the active listings (~22,000 as of 2026-11-08). The photo and spec lookups then add a few minutes, paced to each API's rate limit. Each run appends one row to `logs/scrape_log.csv` (new / updated / active listings), `logs/training_log.csv` (model version, row counts, the selected model and its test MAE, the linear, random forest and XGBoost test MAE, chosen XGBoost hyperparameters) and `logs/validation_log.csv` (data-quality counts from `db/validation.sql`). The full run log goes to `logs/launchd_stderr.log`. The database, model and live logs stay on the machine and are not committed.
+Each run makes up to 15 MarketCheck calls (5 each for cars, pickups and SUVs, around one of 28 rotating western-US zip codes, newest listings first), about 450 a month. The free plan stops at 500, and so does the scraper's monthly budget (`MARKETCHECK_MONTHLY_BUDGET`); a run that reaches it carries on with the data it has. On the last day of the month (New York time) the run repeats the scrape until the budget is spent, so calls the daily runs left unused (~50 a month, more after downtime) aren't wasted. A full run takes about 2.5 minutes: ~17 s of MarketCheck calls, ~2 min to grid-search and train the four models plus the 5 out-of-fold models, and a few seconds to rescore the active listings (30,769 as of 2026-12-17). The photo and spec lookups then add a few minutes, paced to each API's rate limit. Each run appends one row to `logs/scrape_log.csv` (new / updated / active listings), `logs/training_log.csv` (model version, row counts, the selected model and its test MAE, the linear, random forest and XGBoost test MAE, chosen XGBoost hyperparameters) and `logs/validation_log.csv` (data-quality counts from `db/validation.sql`). The full run log goes to `logs/launchd_stderr.log`. The database, model and live logs stay on the machine and are not committed.
 
 [`outputs/run_history/`](outputs/run_history/) is a snapshot of those three CSVs as of 2026-10-16: every scheduled run since April 2026. Timestamps are UTC. Training rows before 2026-09-29 show lower MAE because they used the retracted random, non-VIN-grouped split (see Results), and runs before 2026-10-14 used the earlier model configuration.
 
@@ -121,11 +134,11 @@ z        = diff_pct / segment_error      # segment_error: median abs % error for
 score    = clamp(50 + 40 * z / 3, 0, 100)
 ```
 
-`segment_error` is the selected model's median absolute % error per price band (under $10k, $10-20k, $20-35k, $35-60k, over $60k, by asking price) and, within each band, per cohort size: how many other-dealer training cars share the listing's make, model and year (under 3, 3-9, 10+). A cell with under 30 rows falls back to its band's error. The errors come from the validation split plus the training cars' out-of-fold predictions, and are saved with the model at every retrain. On the current snapshot band errors run from about 7% ($20-35k) to 20% (under $10k). Rare cars get a wider yardstick because the model is much less sure about them; with one error per band they got 4+ stars about 3x as often as common cars.
+`segment_error` is the selected model's median absolute % error per price band (under $10k, $10-20k, $20-35k, $35-60k, over $60k, by asking price) and, within each band, per cohort size: how many other-dealer training cars share the listing's make, model and year (under 3, 3-9, 10+). A cell with under 30 rows falls back to its band's error. The errors come from the validation split plus the training cars' out-of-fold predictions, and are saved with the model at every retrain. On the current model band errors run from about 6% ($20-60k) to 16% (under $10k). Rare cars get a wider yardstick because the model is much less sure about them; with one error per band they got 4+ stars about 3x as often as common cars.
 
 Cars the model trained on are scored with an out-of-fold prediction: one of 5 models trained without that VIN. Scored with the final model, which fits them closely, they hardly ever looked like deals.
 
-5 Stars needs a discount of at least 3x the band's typical error. For roughly normal errors the median absolute error is about 0.67 sigma, so 3x is about 2 sigma: fewer than 1 in 40 fairly priced cars should look that cheap from model error alone. The same 20% discount is therefore 5 Stars on a $25k car (typical error ~7%) but only 3 Stars on an $8k car (~20%). Cheap cars stay listed and graded, but they need a much bigger discount before they're called a steal. On the current snapshot this cut 5-Star listings from 210 (73% under $10k) to 119 (2 under $10k).
+5 Stars needs a discount of at least 3x the band's typical error. For roughly normal errors the median absolute error is about 0.67 sigma, so 3x is about 2 sigma: fewer than 1 in 40 fairly priced cars should look that cheap from model error alone. The same 20% discount is therefore 5 Stars on a $25k car (typical error ~6%) but only 3 Stars on an $8k car (~16%). Cheap cars stay listed and graded, but they need a much bigger discount before they're called a steal. When it was added, this cut 5-Star listings from 210 (73% under $10k) to 119 (2 under $10k).
 
 A model saved before per-band errors existed falls back to a flat scale with 5 Stars at a 32% discount, which is the original formula (`50 + 1.25 * diff_pct`).
 
@@ -189,10 +202,10 @@ On macOS, `deploy/macmini/setup.sh` and `install.sh` install the scheduled pipel
 
 ## Limitations and next steps
 
-- Test coverage is one assert-based script (`tests/test_eval.py`: VIN-grouped split, scoring price floor, deal-score scaling, cohort features, API call budget, spec sheets, photo lookups, price history) and one frontend test (`frontend/src/components/Select.test.jsx`), not CI.
+- Tests are assert-based scripts in `tests/` (VIN-grouped split, scoring price floor, deal-score scaling, cohort features, API call budget, spec sheets, photo lookups, price history, listing filters, Market aggregates) and two frontend tests (`frontend/src/components/Select.test.jsx`, `frontend/src/urls.test.js`), not CI.
 - The deal score is a simple linear heuristic on the gap between predicted and asking price. It isn't calibrated against what cars actually sell for.
 - The model doesn't see vehicle condition or options data, since MarketCheck doesn't return either in structured form. That is the biggest known gap compared with commercial pricing tools.
-- Retraining depends on a single always-on machine (sleep disabled by `install.sh`); there's no failover if it's off, and no alerting if a run fails. The run log and `launchctl print` are the only signals.
+- Retraining depends on a single always-on machine (sleep disabled by `install.sh`); there's no failover if it's off. healthchecks.io emails if a run is late or fails; the run log and `launchctl print` show why.
 - The saved model is a single `models/price_predictor.joblib` file with no versioning or rollback if a bad training run gets deployed.
 
 ## Repo structure
@@ -200,6 +213,7 @@ On macOS, `deploy/macmini/setup.sh` and `install.sh` install the scheduled pipel
 ```
 Car-Price-Predictor/
 ├── api.py                        # Flask REST API (port 5001)
+├── market.py                     # Aggregates for the Market pages
 ├── requirements.txt
 ├── .env.example                  # Backend environment variables
 ├── config/
@@ -213,6 +227,8 @@ Car-Price-Predictor/
 ├── db/
 │   ├── models.py                 # SQLAlchemy models (the tables above) and the training view
 │   ├── repository.py             # Query/CRUD layer
+│   ├── price_history.py          # Per-VIN price history points
+│   ├── validation.py             # Runs validation.sql
 │   └── validation.sql            # Data-quality checks logged on every run
 ├── ml/
 │   └── pipeline.py               # Feature engineering, training, scoring
@@ -228,15 +244,19 @@ Car-Price-Predictor/
 │   ├── holdout_metrics.json      # Held-out test results (scripts/holdout_audit.py)
 │   └── run_history/              # Snapshot of the run logs
 ├── tests/
-│   └── test_eval.py              # Assert-based checks (see Limitations)
+│   └── test_*.py                 # Assert-based checks (see Limitations)
 ├── frontend/
 │   ├── .env.example              # Frontend environment variables (REACT_APP_API_URL)
 │   ├── public/                   # index.html, theme-init.js, _headers (CSP for Cloudflare Pages)
 │   └── src/
 │       ├── car-intel-dashboard.jsx  # The four views and URL routing
+│       ├── ListingView.jsx       # One listing
+│       ├── PriceCheck.jsx        # Price check
+│       ├── urls.js               # View state in the URL
+│       ├── market/               # Market pages: brands, models, cars, method
 │       ├── theme.css             # Design tokens, light and dark
 │       ├── index.css             # Component styles
-│       ├── components/           # Listing card, deal pill, Select menu, theme toggle
+│       ├── components/           # Select menu and shared pieces (deal pill, price bar, photos)
 │       └── utils/                # Formatting and deal-grade helpers
 └── data/                         # Runtime state (API usage counters, scrape cursors), gitignored
 ```
