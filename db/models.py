@@ -56,6 +56,10 @@ class CarListing(Base):
     # Listing extras (added 2026-11-24, filled from later scrapes; NULL = not in the feed)
     fees           = Column(Float)     # dealer fees in dollars as listed (one number in the feed); NULL if absent or not a number
     price_includes_fees = Column(Integer)  # 1/0 as reported
+    # Added 2026-12-17 (API v4.10): price of the car itself after unconditional discounts, before fees and taxes
+    acv            = Column(Float)
+    is_acv_inferred = Column(Integer)  # 0 = printed on the dealer page, 1 = derived by MarketCheck
+    discounts      = Column(Float)     # total unconditional discounts
     base_ext_color = Column(String)    # colour family from the feed (Gray, Black, ...)
     base_int_color = Column(String)
     interior_color = Column(String)

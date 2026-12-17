@@ -261,6 +261,9 @@ def map_listing(raw: dict, source: str = "marketcheck") -> dict | None:
             "dom_active":     _num(raw.get("dom_active"), int),
             "fees":           _num(raw.get("fees"), float),
             "price_includes_fees": None if raw.get("price_includes_fees") is None else int(bool(raw["price_includes_fees"])),
+            "acv":            _num(raw.get("acv"), float) or None,   # <= 0 is junk
+            "is_acv_inferred": None if raw.get("is_acv_inferred") is None else int(bool(raw["is_acv_inferred"])),
+            "discounts":      _num(raw.get("discounts"), float),
             "base_ext_color": raw.get("base_ext_color"),
             "base_int_color": raw.get("base_int_color"),
             "interior_color": raw.get("interior_color"),

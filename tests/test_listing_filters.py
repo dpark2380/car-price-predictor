@@ -21,6 +21,9 @@ def test_map_listing_new_fields():
     assert (m["dealer_website"], m["dealer_msa_code"], m["overall_length"], m["interior_color"]) == ("x.com", "7320", 169.1, "Ebony")
     m = map_listing({**raw, "fees": [{"a": 1}], "is_certified": None, "price_includes_fees": None})
     assert (m["fees"], m["is_certified"], m["price_includes_fees"]) == (None, 0, None)
+    assert (m["acv"], m["is_acv_inferred"], m["discounts"]) == (None, None, None)  # feed without the v4.10 fields
+    m = map_listing({**raw, "acv": 8650, "is_acv_inferred": True, "discounts": 500})
+    assert (m["acv"], m["is_acv_inferred"], m["discounts"]) == (8650.0, 1, 500.0)
     try:   # the real payload, when this machine has it: every listing maps without error (unpriced ones map to None)
         for r in json.load(open(SAMPLE))["listings"]:
             map_listing(r)
