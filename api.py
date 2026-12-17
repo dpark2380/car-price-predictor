@@ -261,9 +261,23 @@ def _deal_records(version):
 
 
 _DEAL_PARAMS = ("limit", "offset", "min_score", "make", "model", "body", "drivetrain", "fuel", "color", "min_price", "max_price",
-                "min_miles", "max_miles", "min_year", "max_year", "has_photo", "reduced", "sort", "seed")
+                "min_miles", "max_miles", "min_year", "max_year", "has_photo", "reduced", "sort", "dir", "seed")
 _CHOICES = {"drivetrain": {"awd", "4wd", "fwd", "rwd"}, "fuel": {"gas", "hybrid", "electric", "diesel"},
             "color": {"black", "white", "silver", "grey", "blue", "red", "green", "brown", "other"}}
+
+
+def _mpg(r):
+    v = [m for m in (r["city_mpg"], r["highway_mpg"]) if m]
+    return sum(v) / len(v) if v else None
+
+
+_EPOCH = datetime(1970, 1, 1)
+# Each sort's value; None (unknown) sorts last either way.
+_SORT_VALUE = {
+    "score": lambda r: r["deal_score"], "savings": lambda r: r["savings"], "price": lambda r: r["price"],
+    "mileage": lambda r: r["mileage"], "year": lambda r: r["year"], "mpg": _mpg,
+    "found": lambda r: (datetime.fromisoformat(r["first_seen"].rstrip("Z")) - _EPOCH).total_seconds() if r["first_seen"] else None,
+}
 
 
 def _arg_choices(name):
@@ -292,8 +306,11 @@ def _filtered_deals():
     lim = {n: _arg_int(n, None, 0, 10_000_000) for n in ("min_price", "max_price", "min_miles", "max_miles", "min_year", "max_year")}
     choice = {n: _arg_choices(n) for n in _CHOICES}
     sort = request.args.get("sort", "").strip().lower()
-    if sort not in ("", "score", "featured", "mpg"):
-        abort(400, "sort must be score, featured or mpg")
+    if sort not in ("", "featured", *_SORT_VALUE):
+        abort(400, f"sort must be one of featured, {', '.join(_SORT_VALUE)}")
+    direction = request.args.get("dir", "").strip().lower()
+    if direction not in ("", "asc", "desc"):
+        abort(400, "dir must be asc or desc")
     seed = _arg_int("seed", 0, 0, 2**31 - 1)
 
     rows = _deal_records(_db_version())
@@ -328,11 +345,14 @@ def _filtered_deals():
         rows = sorted(rows, key=lambda r: r["listing_id"])
         random.Random(seed).shuffle(rows)
         rows.sort(key=lambda r: not r["photo_url"])
-    elif sort == "mpg":   # city/highway average, cars without MPG last
-        def mpg(r):
-            v = [m for m in (r["city_mpg"], r["highway_mpg"]) if m]
-            return -sum(v) / len(v) if v else float("inf")
-        rows = sorted(rows, key=mpg)
+    elif sort:
+        # The listings page's sorts (descending unless dir=asc): cars without the value last, in their
+        # current order; equal values by deal score, best first (unrated counts as 0); then the current order.
+        value, sign = _SORT_VALUE[sort], 1 if direction == "asc" else -1
+        def key(r):
+            v = value(r)
+            return (1, 0, 0) if v is None else (0, sign * v, -(r["deal_score"] or 0))
+        rows = sorted(rows, key=key)
     return rows
 
 
@@ -350,7 +370,9 @@ def deals():
       - drivetrain (awd,4wd,fwd,rwd), fuel (gas,hybrid,electric,diesel), color (black,white,silver,grey,blue,red,green,brown,other):
         comma-separated lists mean "any of"
       - min_price, max_price, min_miles, max_miles, min_year, max_year; has_photo=1; reduced=1 (a believable price cut)
-      - sort: score (default), featured (seeded shuffle, cars with a photo first), mpg
+      - sort: score (default), featured (seeded shuffle, cars with a photo first), savings, price, mileage, year,
+        found (first seen), mpg (city/highway average); dir: desc (default) or asc. Cars without the value come
+        last, equal values best deal first.
       - seed: whole number for sort=featured
     """
     limit  = _arg_int("limit", None, 1, 50_000)
@@ -362,8 +384,72 @@ def deals():
 @app.route("/api/deals/count")
 @db_cached(*_DEAL_PARAMS, maxsize=64)
 def deals_count():
-    """How many cars /api/deals returns for the same filters (limit and offset ignored): {"count": N}."""
-    return jsonify({"count": len(_filtered_deals())})
+    """How many cars /api/deals returns for the same filters (limit and offset ignored), and how many of them
+    have a fuel economy figure: {"count": N, "mpg": M}."""
+    rows = _filtered_deals()
+    return jsonify({"count": len(rows), "mpg": sum(1 for r in rows if r.get("city_mpg") or r.get("highway_mpg"))})
+
+
+_BODY_ALIASES = {"car van": "Van", "minivan": "Van", "mini van": "Van", "cargo van": "Van", "passenger van": "Van",
+                 "pickup": "Truck", "pickup truck": "Truck", "sport utility": "SUV", "sport utility vehicle": "SUV",
+                 "crossover": "SUV", "mini mpv": "Van", "combi": "Van", "cutaway": "Truck", "chassis cab": "Truck",
+                 "targa": "Convertible"}
+
+
+def _body_type(v):
+    """The website's normalizeBodyType (frontend/src/utils/format.js)."""
+    s = (v or "").strip()
+    if not s or s.lower() == "nan":
+        return "Unknown"
+    return _BODY_ALIASES.get(s.lower(), s)
+
+
+@app.route("/api/facets")
+@db_cached()
+def facets():
+    """What the website's dropdowns need, from every car /api/deals lists:
+      - labels: lower-cased make or model -> its most common spelling
+      - makes: {make: {model: [trims]}}, all lower-cased but the trims
+      - years: every model year, oldest first; bodies: [[body type, cars]], most first, Unknown left out"""
+    rows = _deal_records(_db_version())
+    spellings, makes, years, bodies = {}, {}, set(), {}
+    for r in rows:
+        for v in (r["make"], r["model"]):
+            if v:
+                spellings[v] = spellings.get(v, 0) + 1
+        if r["make"]:
+            models = makes.setdefault(r["make"].lower(), {})
+            if r["model"]:
+                trims = models.setdefault(r["model"].lower(), [])
+                if r["trim"] and r["trim"].strip() not in trims:
+                    trims.append(r["trim"].strip())
+        if r["year"]:
+            years.add(r["year"])
+        b = _body_type(r["body_type"])
+        bodies[b] = bodies.get(b, 0) + 1
+    labels = {}
+    for v, _ in sorted(spellings.items(), key=lambda kv: -kv[1]):
+        labels.setdefault(v.lower(), v)
+    return jsonify({"labels": labels, "makes": makes, "years": sorted(years),
+                    "bodies": [[b, n] for b, n in sorted(bodies.items(), key=lambda kv: -kv[1]) if b != "Unknown"]})
+
+
+@app.route("/api/listing")
+@db_cached("id", maxsize=256)
+def listing():
+    """One car /api/deals lists, as its row there, and up to 4 similar ones (same make and model, year within
+    one, nearest mileage first). An older id of a relisted car (ids start with the VIN) gives its current
+    listing. Query param: id. {"deal": row or null, "comps": [rows]}."""
+    lid = request.args.get("id", "")[:200]
+    rows = _deal_records(_db_version())
+    vin = lid.split("-")[0]
+    deal = next((r for r in rows if r["listing_id"] == lid), None) or next((r for r in rows if r["vin"] and r["vin"] == vin), None)
+    comps = []
+    if deal is not None:   # a missing year or mileage counts as 0, as it did in the browser
+        comps = sorted((r for r in rows if r["listing_id"] != deal["listing_id"] and r["make"] == deal["make"] and r["model"] == deal["model"]
+                        and abs((r["year"] or 0) - (deal["year"] or 0)) <= 1 and r["mileage"] is not None),
+                       key=lambda r: abs(r["mileage"] - (deal["mileage"] or 0)))[:4]
+    return jsonify({"deal": deal, "comps": comps})
 
 
 @app.route("/api/specs")

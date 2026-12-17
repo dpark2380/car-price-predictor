@@ -78,7 +78,65 @@ def test_featured_is_stable_and_paged():
         n = sum(1 for i in a if int(i[1:]) % 4)
         assert all(int(i[1:]) % 4 for i in a[:n]) and not any(int(i[1:]) % 4 for i in a[n:])   # photos first
         assert ids("seed=7&limit=10") + ids("seed=7&limit=10&offset=10") == a[:20]
-        assert c.get("/api/deals/count?sort=featured&seed=7").get_json() == c.get("/api/deals/count").get_json() == {"count": 60}
+        assert c.get("/api/deals/count?sort=featured&seed=7").get_json() == c.get("/api/deals/count").get_json() == {"count": 60, "mpg": 0}
+    finally:
+        api._deal_records = real
+
+
+def _row(lid, **over):
+    r = {"listing_id": lid, "vin": None, "make": "Toyota", "model": "Camry", "trim": None, "body_type": None, "year": 2020,
+         "price": None, "savings": None, "mileage": None, "deal_score": None, "city_mpg": None, "highway_mpg": None,
+         "first_seen": None, "photo_url": None, "drivetrain": None, "fuel": None, "color_family": None, "reduced": None}
+    return {**r, **over}
+
+
+def test_sorts_match_the_listings_page_and_page_cleanly():
+    # The order the website used to sort in the browser: cars without the value last in their current order,
+    # equal values by deal score (unrated counts as 0), then the current order.
+    rows = [_row("a", price=20000, deal_score=50, first_seen="2026-11-02T00:00:00Z", city_mpg=30, highway_mpg=40),
+            _row("b", price=None, deal_score=90),
+            _row("c", price=15000, deal_score=None, first_seen="2026-11-03T00:00:00Z", city_mpg=0, highway_mpg=35),
+            _row("d", price=15000, deal_score=10, first_seen="2026-11-01T00:00:00Z"),
+            _row("e", price=15000, deal_score=None),
+            _row("f", price=None, deal_score=70, city_mpg=36)]
+    real, api._deal_records = api._deal_records, lambda version: rows
+    try:
+        c = api.app.test_client()
+        ids = lambda q: [r["listing_id"] for r in c.get("/api/deals?" + q).get_json()]
+        assert ids("sort=price&dir=asc") == ["d", "c", "e", "a", "b", "f"]
+        assert ids("sort=price&dir=desc") == ["a", "d", "c", "e", "b", "f"]
+        assert ids("sort=price") == ids("sort=price&dir=desc")
+        assert ids("sort=found&dir=desc") == ["c", "a", "d", "b", "e", "f"]
+        assert ids("sort=mpg&dir=desc") == ["f", "a", "c", "b", "d", "e"]          # 0 mpg is unknown: c is 35 like a
+        assert ids("sort=mpg&dir=asc") == ["a", "c", "f", "b", "d", "e"]
+        assert ids("sort=score&dir=asc") == ["d", "a", "f", "b", "c", "e"]
+        assert ids("sort=price&dir=asc&limit=2") + ids("sort=price&dir=asc&limit=2&offset=2") + ids("sort=price&dir=asc&offset=4") == ids("sort=price&dir=asc")
+        assert c.get("/api/deals/count?sort=price&dir=asc").get_json() == {"count": 6, "mpg": 3}
+        for q in ("sort=cheap", "sort=price&dir=up"):
+            assert c.get("/api/deals?" + q).status_code == 400, q
+    finally:
+        api._deal_records = real
+
+
+def test_facets_and_one_listing():
+    rows = [_row("V1-x", vin="V1", make="BMW", model="X5", trim="xDrive40i ", body_type="sport utility", year=2021, mileage=30000),
+            _row("V2-x", vin="V2", make="BMW", model="X5", trim="M50i", body_type="SUV", year=2020, mileage=50000),
+            _row("V3-x", vin="V3", make="BMW", model="X5", body_type="nan", year=2019, mileage=31000),
+            _row("V4-x", vin="V4", make="BMW", model="X5", year=2018, mileage=30500),
+            _row("V5-x", vin="V5", make="BMW", model="X3", body_type="Sedan", year=2021, mileage=30000),
+            _row("V6-x", vin="V6", make="BMW", model="x5", year=2010, mileage=30000)]
+    real, api._deal_records = api._deal_records, lambda version: rows
+    try:
+        c = api.app.test_client()
+        f = c.get("/api/facets").get_json()
+        assert f["labels"] == {"bmw": "BMW", "x5": "X5", "x3": "X3"}
+        assert f["makes"] == {"bmw": {"x5": ["xDrive40i", "M50i"], "x3": []}}
+        assert f["years"] == [2010, 2018, 2019, 2020, 2021]
+        assert f["bodies"] == [["SUV", 2], ["Sedan", 1]]
+        one = c.get("/api/listing?id=V3-x").get_json()   # same spelling, year within one, nearest mileage first
+        assert one["deal"]["listing_id"] == "V3-x" and [r["listing_id"] for r in one["comps"]] == ["V4-x", "V2-x"]
+        assert c.get("/api/listing?id=V2-old").get_json()["deal"]["listing_id"] == "V2-x"                            # relisted car
+        assert c.get("/api/listing?id=gone").get_json() == {"deal": None, "comps": []}
     finally:
         api._deal_records = real
 
