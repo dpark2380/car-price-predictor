@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { fmt$, fmtN, keep, normalizeBodyType } from "./utils/format";
+import { fmt$, fmtN, keep } from "./utils/format";
 import { Select } from "./components/Select";
 import Market from "./market/Market";
 import { API } from "./market/api";
@@ -7,10 +7,11 @@ import { carName } from "./market/format";
 import { BrandMark, CardSkeleton, DealPill, FUEL_LABELS, ListingCard, ThemeToggle, isPlainClick } from "./components/ui";
 import ListingView from "./ListingView";
 import PriceCheck from "./PriceCheck";
-import { EMPTY, EMPTY_EST, PATHS, SORTS, apiQuery, fromUrl, listingPath, toUrl } from "./urls";
+import { EMPTY, EMPTY_EST, PATHS, SORTS, apiQuery, fromUrl, listingPath, sortQuery, toUrl } from "./urls";
 
 const PRICE_STEPS = [5000, 10000, 15000, 20000, 25000, 30000, 40000, 50000, 75000];
 const MILEAGE_STEPS = [10000, 25000, 50000, 75000, 100000, 150000, 200000];
+const PAGE = 60; // cars per page of the listings
 
 const DRIVETRAINS = ["AWD", "4WD", "FWD", "RWD"];
 const COLORS = ["white", "black", "grey", "silver", "blue", "red", "green", "brown", "other"];
@@ -105,15 +106,16 @@ export default function CarIntelDashboard() {
     return () => mq.removeEventListener("change", on);
   }, []);
   const [count, setCount] = useState(null); // cars the filters being edited would show
-  const [visibleCount, setVisibleCount] = useState(60);
   const [applied, setApplied] = useState(filters);
   const [commit, setCommit] = useState(0);
-  const [results, setResults] = useState({ rows: [], state: "loading" }); // state: loading | ok | error
+  // The pages of the list fetched so far: total and mpg come from the count; query is what the pages were fetched with.
+  const [results, setResults] = useState({ rows: [], fetched: 0, total: 0, mpg: 0, query: "", state: "loading" }); // state: loading | ok | error
+  const [moreLoading, setMoreLoading] = useState(false);
 
-  const [deals, setDeals] = useState([]);
-  const [preview, setPreview] = useState([]); // top deals, shown while the full list loads
+  const [facets, setFacets] = useState({ labels: {}, makes: {}, years: [], bodies: [] }); // dropdown options and counts
+  const [preview, setPreview] = useState([]); // top deals for the home page
+  const [listing, setListing] = useState({ id: null, deal: null, comps: [], loading: true }); // the open listing
   const [stats, setStats] = useState({});
-  const [loading, setLoading] = useState({ deals: true, stats: true });
   const [apiError, setApiError] = useState(false);
   const [medianErr, setMedianErr] = useState(null); // the model card's median error, percent
 
@@ -131,13 +133,10 @@ export default function CarIntelDashboard() {
     } catch (e) {
       console.error(`Failed to load ${key}:`, e);
       setApiError(true);
-    } finally {
-      setLoading((l) => ({ ...l, [key]: false }));
     }
   };
   useEffect(() => {
-    // The top 100 deals arrive in a fraction of the full list's time, so the
-    // first screen shows real listings while everything else downloads.
+    // The top 100 deals: the home page's best deals come from these.
     fetch(`${API}/deals?limit=100`)
       .then((r) => (r.ok ? r.json() : []))
       .then((rows) => setPreview(clean(rows)))
@@ -147,13 +146,13 @@ export default function CarIntelDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // The full list feeds every view but the Market pages, which load their own data: fetch it once the first other view opens.
-  const [needDeals, setNeedDeals] = useState(view !== "market");
-  if (!needDeals && view !== "market") setNeedDeals(true);
+  // The dropdowns' options feed every view but the Market pages, which load their own data: fetch them once the first other view opens.
+  const [needFacets, setNeedFacets] = useState(view !== "market");
+  if (!needFacets && view !== "market") setNeedFacets(true);
   useEffect(() => {
-    if (needDeals) load("deals", `${API}/deals?min_score=0`, (rows) => setDeals(clean(rows)));
+    if (needFacets) load("facets", `${API}/facets`, setFacets);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needDeals]);
+  }, [needFacets]);
 
   // Entering the listings, or pressing Show, applies the filters being edited.
   useEffect(() => {
@@ -161,19 +160,38 @@ export default function CarIntelDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, commit]);
 
-  // The list: filtered by the API; Featured is its seeded shuffle, the other sorts happen below.
+  // The list: filtered, sorted and paged by the API (Featured is its seeded shuffle); the count says how many there are in all.
   const featured = sortKey === "featured";
-  const featuredQuery = featured ? `sort=featured&seed=${SEED}` : "";
+  const sortQ = sortQuery(sortKey, sortDir, SEED);
   useEffect(() => {
     if (view !== "results") return undefined;
     const ctl = new AbortController();
+    const get = (url) => fetch(url, { signal: ctl.signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${r.status}`))));
+    const query = [apiQuery(applied), sortQ].filter(Boolean).join("&");
     setResults((r) => ({ ...r, state: "loading" }));
-    fetch(`${API}/deals?${[apiQuery(applied), featuredQuery].filter(Boolean).join("&")}`, { signal: ctl.signal })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${r.status}`))))
-      .then((rows) => setResults({ rows: clean(rows), state: "ok" }))
-      .catch((e) => e.name !== "AbortError" && setResults({ rows: [], state: "error" }));
+    Promise.all([get(`${API}/deals?${query}&limit=${PAGE}`), get(`${API}/deals/count?${apiQuery(applied)}`)])
+      .then(([rows, c]) => setResults({ rows: clean(rows), fetched: rows.length, total: c.count, mpg: c.mpg ?? 0, query, state: "ok" }))
+      .catch((e) => e.name !== "AbortError" && setResults((r) => ({ ...r, rows: [], fetched: 0, total: 0, state: "error" })));
     return () => ctl.abort();
-  }, [view, applied, featuredQuery]);
+  }, [view, applied, sortQ]);
+
+  // The next page, added below the cars on screen (a car already there is not shown twice).
+  const showMore = () => {
+    if (moreLoading) return;
+    const { query, fetched } = results;
+    setMoreLoading(true);
+    fetch(`${API}/deals?${query}&limit=${PAGE}&offset=${fetched}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${r.status}`))))
+      .then((rows) => setResults((r) => {
+        if (r.query !== query || r.fetched !== fetched) return r;
+        const have = new Set(r.rows.map((d) => d.listing_id));
+        // A short page is the end, whatever the (possibly older, cached) count said.
+        const total = rows.length < PAGE ? fetched + rows.length : r.total;
+        return { ...r, rows: [...r.rows, ...clean(rows).filter((d) => !have.has(d.listing_id))], fetched: fetched + rows.length, total };
+      }))
+      .catch((e) => console.error("Failed to load more cars:", e))
+      .finally(() => setMoreLoading(false));
+  };
 
   // How many cars the filters being edited would show, asked a moment after the last change.
   const pendingQuery = apiQuery(filters);
@@ -189,68 +207,43 @@ export default function CarIntelDashboard() {
     return () => { clearTimeout(t); ctl.abort(); };
   }, [view, pendingQuery]);
 
-  // The open listing. An older link for a relisted car falls back to its current listing (ids start with the VIN).
-  const openDeal = view === "listing"
-    ? deals.find((d) => d.listing_id === listingId) || preview.find((d) => d.listing_id === listingId) || deals.find((d) => d.vin && d.vin === listingId.split("-")[0])
-    : null;
+  // The open listing and up to 4 similar cars, from the API. An older link for a relisted car gets its current
+  // listing (ids start with the VIN). A car opened from a card shows at once; the similar cars follow.
+  useEffect(() => {
+    if (view !== "listing") return undefined;
+    let live = true;
+    setListing((l) => (l.id === listingId ? l : { id: listingId, deal: null, comps: [], loading: true }));
+    fetch(`${API}/listing?id=${encodeURIComponent(listingId)}`)
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${r.status}`))))
+      .then((d) => live && setListing({ id: listingId, deal: d.deal ? clean([d.deal])[0] : null, comps: clean(d.comps || []), loading: false }))
+      .catch((e) => {
+        if (!live) return;
+        console.error("Failed to load the listing:", e);
+        setApiError(true);
+        setListing((l) => ({ ...l, loading: false, failed: true }));
+      });
+    return () => { live = false; };
+  }, [view, listingId]);
+  const shown = listing.id === listingId ? listing : { deal: null, comps: [], loading: true };
+  const openDeal = view === "listing" ? shown.deal || preview.find((d) => d.listing_id === listingId) || null : null;
 
-  const optionsFor = (rows, key) => Array.from(new Set(rows.map((d) => d[key]?.toLowerCase()).filter(Boolean))).sort((a, b) => a.localeCompare(b));
-  // Options are lowercased to merge "FORTE" and "Forte"; show each in its most common spelling, so "bmw" reads "BMW".
-  const labels = useMemo(() => {
-    const n = {};
-    deals.forEach((d) => [d.make, d.model].forEach((s) => s && (n[s] = (n[s] || 0) + 1)));
-    const out = {};
-    Object.entries(n).sort((a, b) => b[1] - a[1]).forEach(([s]) => { out[s.toLowerCase()] ??= s; });
-    return out;
-  }, [deals]);
-  const label = (s) => labels[s] ?? cap(s);
-  const makeOptions = useMemo(() => optionsFor(deals, "make"), [deals]);
-  const modelOptions = useMemo(() => (filters.make ? optionsFor(deals.filter((d) => d.make?.toLowerCase() === filters.make), "model") : []), [deals, filters.make]);
-  const estModelOptions = useMemo(() => (est.make ? optionsFor(deals.filter((d) => d.make?.toLowerCase() === est.make), "model") : []), [deals, est.make]);
-  const estTrimOptions = useMemo(() => {
-    if (!est.make || !est.model) return [];
-    const set = new Set();
-    deals.filter((d) => d.make?.toLowerCase() === est.make && d.model?.toLowerCase() === est.model).forEach((d) => d.trim && set.add(d.trim.trim()));
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [deals, est.make, est.model]);
-  const yearOptions = useMemo(() => Array.from(new Set(deals.map((d) => d.year).filter(Boolean))).sort((a, b) => a - b), [deals]);
-
-  // Body types with how many listings each has, most common first.
-  const bodyCounts = useMemo(() => {
-    const counts = {};
-    deals.forEach((d) => {
-      const b = normalizeBodyType(d.body_type);
-      counts[b] = (counts[b] || 0) + 1;
-    });
-    return Object.entries(counts).filter(([b]) => b !== "Unknown").sort((a, b) => b[1] - a[1]);
-  }, [deals]);
+  const sortLocale = (opts) => [...opts].sort((a, b) => a.localeCompare(b));
+  // Options are lowercased to merge "FORTE" and "Forte"; labels shows each in its most common spelling, so "bmw" reads "BMW".
+  const label = (s) => facets.labels[s] ?? cap(s);
+  const makeOptions = useMemo(() => sortLocale(Object.keys(facets.makes)), [facets]);
+  const modelsOf = (make) => (make ? sortLocale(Object.keys(facets.makes[make] || {})) : []);
+  const modelOptions = useMemo(() => modelsOf(filters.make), [facets, filters.make]); // eslint-disable-line react-hooks/exhaustive-deps
+  const estModelOptions = useMemo(() => modelsOf(est.make), [facets, est.make]); // eslint-disable-line react-hooks/exhaustive-deps
+  // flat + filter: a URL model like "constructor" reaches Object.prototype, not a trim list.
+  const estTrimOptions = useMemo(() => (est.make && est.model ? sortLocale([facets.makes[est.make]?.[est.model]].flat().filter((t) => typeof t === "string")) : []), [facets, est.make, est.model]);
+  const yearOptions = facets.years;
+  const bodyCounts = facets.bodies; // [body type, listings], most common first
 
   // The API already leaves out stale ads (unseen for 3 weeks, or on sale 6+ months).
   // Home page: only cars with a photo; the full listings page still shows all.
-  const topDeals = useMemo(() => (deals.length ? deals : preview).filter((d) => d.deal_score != null && d.photo_url).sort((a, b) => b.deal_score - a.deal_score), [deals, preview]);
+  const topDeals = useMemo(() => preview.filter((d) => d.deal_score != null && d.photo_url).sort((a, b) => b.deal_score - a.deal_score), [preview]);
 
-  // Featured keeps the API's order; every other sort is applied to the rows it returned.
-  const sortedDeals = useMemo(() => {
-    if (featured) return results.rows;
-    const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : -Infinity);
-    const field = { score: "deal_score", price: "price", savings: "savings", mileage: "mileage", year: "year" }[sortKey];
-    // null = unknown; sorted last in either direction rather than as 0.
-    const val = (d) => {
-      const m = [d.city_mpg, d.highway_mpg].filter(Boolean);
-      const v = sortKey === "found" ? Date.parse(d.first_seen) : sortKey === "mpg" ? (m.length ? m.reduce((a, b) => a + b) / m.length : NaN) : d[field] == null ? NaN : Number(d[field]);
-      return Number.isFinite(v) ? v : null;
-    };
-    const dir = sortDir === "asc" ? 1 : -1;
-    return [...results.rows].sort((a, b) => {
-      const x = val(a), y = val(b);
-      if (x === null || y === null) return (x === null) - (y === null);
-      return x === y ? num(b.deal_score) - num(a.deal_score) : (x - y) * dir;
-    });
-  }, [results.rows, featured, sortKey, sortDir]);
-  const hasMpg = useMemo(() => results.rows.filter((d) => d.city_mpg || d.highway_mpg).length >= 20, [results.rows]);
-
-  // Thousands of cards at once would make the page sluggish: render a slice.
-  useEffect(() => setVisibleCount(60), [results.rows, sortKey, sortDir]);
+  const hasMpg = results.mpg >= 20;
 
   const anyFilter = Object.values(filters).some(Boolean);
   // What the applied advanced filters say, each with the filters that removing it clears.
@@ -354,6 +347,7 @@ export default function CarIntelDashboard() {
   }, []);
 
   const openListing = (deal) => {
+    setListing({ id: deal.listing_id, deal, comps: [], loading: true });
     setListingId(deal.listing_id);
     setView("listing");
   };
@@ -443,7 +437,7 @@ export default function CarIntelDashboard() {
     </footer>
   );
 
-  const total = loading.deals ? stats.graded_listings : deals.length;
+  const total = stats.graded_listings;
 
   // ── MARKET ──────────────────────────────────────────────────────────────────
   if (view === "market") {
@@ -542,10 +536,10 @@ export default function CarIntelDashboard() {
       <>
         {header}
         {view === "listing" ? (
-          <ListingView deal={openDeal} listingId={listingId} loadingDeals={loading.deals} deals={deals} onBrowse={() => setView("results")} pathLink={pathLink} cardProps={cardProps} />
+          <ListingView deal={openDeal} listingId={listingId} loadingDeals={shown.loading} failed={shown.failed} comps={shown.comps} onBrowse={() => setView("results")} pathLink={pathLink} cardProps={cardProps} />
         ) : (
           <PriceCheck est={est} setEst={setEst} estResult={estResult} setEstResult={setEstResult} estLoading={estLoading} estError={estError} runEstimate={runEstimate}
-            deals={deals} makeOptions={makeOptions} modelOptions={estModelOptions} trimOptions={estTrimOptions} label={label} showListings={showListings} />
+            makeOptions={makeOptions} modelOptions={estModelOptions} trimOptions={estTrimOptions} label={label} showListings={showListings} />
         )}
         {footer}
       </>
@@ -553,7 +547,7 @@ export default function CarIntelDashboard() {
   }
 
   // ── LISTINGS ────────────────────────────────────────────────────────────────
-  const cards = sortedDeals.slice(0, visibleCount);
+  const cards = results.rows;
   const clearAll = () => { setFilters(EMPTY); setCommit((c) => c + 1); };
   const removeChip = (patch) => () => { setF(patch); setCommit((c) => c + 1); };
   const appliedMore = chips.length + (phone ? [filters.price_from, filters.year_from, filters.grade].filter(Boolean).length : 0);
@@ -637,7 +631,7 @@ export default function CarIntelDashboard() {
           <div className="results-bar">
             <h1 id="results-title" className="page-title">
               Used cars{" "}
-              <span className="num" role="status">{results.state === "loading" ? "Loading…" : results.state === "error" ? "" : `${fmtN(sortedDeals.length)} results`}</span>
+              <span className="num" role="status">{results.state === "loading" ? "Loading…" : results.state === "error" ? "" : `${fmtN(results.total)} results`}</span>
             </h1>
             <div className="results-tools">
               <Select label="Sort by" hideLabel value={sortKey} onChange={(v) => { setSortKey(v); setSortDir(SORTS[v].start); }}>
@@ -669,10 +663,10 @@ export default function CarIntelDashboard() {
             </div>
           )}
 
-          {results.state === "ok" && visibleCount < sortedDeals.length && (
+          {results.state === "ok" && results.fetched < results.total && (
             <div style={{ textAlign: "center", marginTop: 20 }}>
-              <button className="btn-quiet" onClick={() => setVisibleCount((v) => v + 60)}>
-                Show more cars <span className="num" style={{ fontWeight: 400, color: "var(--muted)" }}>({fmtN(sortedDeals.length - visibleCount)} more)</span>
+              <button className="btn-quiet" onClick={showMore}>
+                Show more cars <span className="num" style={{ fontWeight: 400, color: "var(--muted)" }}>({fmtN(results.total - results.fetched)} more)</span>
               </button>
             </div>
           )}

@@ -26,6 +26,19 @@ const filtered = (q) => DEALS.filter((d) =>
   (!q.get("fuel") || q.get("fuel").split(",").includes(d.fuel)) &&
   (!q.get("drivetrain") || q.get("drivetrain").split(",").includes((d.drivetrain || "").toLowerCase())));
 
+// /api/facets for DEALS: spellings, make -> model -> trims, years and body types.
+const FACETS = {
+  labels: Object.fromEntries(DEALS.flatMap((d) => [d.make, d.model]).map((s) => [s.toLowerCase(), s])),
+  makes: DEALS.reduce((m, d) => {
+    const models = (m[d.make.toLowerCase()] ??= {});
+    const trims = (models[d.model.toLowerCase()] ??= []);
+    if (d.trim && !trims.includes(d.trim)) trims.push(d.trim);
+    return m;
+  }, {}),
+  years: [...new Set(DEALS.map((d) => d.year))].sort((a, b) => a - b),
+  bodies: [["Sedan", 2], ["Hatchback", 1]],
+};
+
 const MAKES = [{ make: "Toyota", n: 120, median_price: 21000, median_gap_pct: -0.4, median_dom: 60 }, { make: "Honda", n: 80, median_price: 18000, median_gap_pct: 0.2, median_dom: 70 }];
 const CAMRY_MONTHS = [{ month: "2026-10", n: 60, p25: 15000, p50: 20000, p75: 25000 }, { month: "2026-11", n: 40, p25: 16000, p50: 21000, p75: 26000 }];
 const MAKE_PAGE = {
@@ -77,8 +90,13 @@ async function mockApi(page) {
     const url = new URL(route.request().url());
     const json = (body) => route.fulfill({ json: body });
     switch (url.pathname) {
-      case "/api/deals": return json(filtered(url.searchParams).slice(0, Number(url.searchParams.get("limit")) || DEALS.length));
-      case "/api/deals/count": return json({ count: filtered(url.searchParams).length });
+      case "/api/deals": {
+        const offset = Number(url.searchParams.get("offset")) || 0;
+        return json(filtered(url.searchParams).slice(offset, offset + (Number(url.searchParams.get("limit")) || DEALS.length)));
+      }
+      case "/api/deals/count": return json({ count: filtered(url.searchParams).length, mpg: 0 });
+      case "/api/facets": return json(FACETS);
+      case "/api/listing": return json({ deal: DEALS.find((d) => d.listing_id === url.searchParams.get("id")) || null, comps: [] });
       case "/api/stats": return json({ graded_listings: DEALS.length, last_updated: new Date().toISOString() });
       case "/api/specs": return json([{ group: "Engine", rows: [["Power", "192 hp"]] }]);
       case "/api/photos": return json(url.searchParams.get("id") === "a1" ? [1, 2, 3].map((n) => `https://img.example/a1-${n}.jpg`) : []);

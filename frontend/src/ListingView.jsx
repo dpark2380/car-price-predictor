@@ -9,8 +9,8 @@ import { Certified, DealPill, Gallery, ListingCard, NOT_RATED_WHY, PriceBar, STA
 // Dealer colour names arrive in any case ("GRAY", "isle of man green"): title case them, small joining words lower.
 const colourName = (s) => s.replace(/\*+$/, "").toLowerCase().replace(/(^|[\s/-])([a-z]+)/g, (m, sep, w, i) => sep + (i && /^(of|and|the|de|on|with|in)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)));
 
-// One listing: deal is null until the full list arrives, or when the listing is gone.
-export default function ListingView({ deal, listingId, loadingDeals, deals, onBrowse, pathLink, cardProps }) {
+// One listing: deal is null while it loads, or when the listing is gone. comps: up to 4 similar cars, nearest mileage first.
+export default function ListingView({ deal, listingId, loadingDeals, failed, comps, onBrowse, pathLink, cardProps }) {
   const [specs, setSpecs] = useState([]);
   const [photos, setPhotos] = useState([]);
   const [options, setOptions] = useState(null);
@@ -61,7 +61,7 @@ export default function ListingView({ deal, listingId, loadingDeals, deals, onBr
           <div className="detail" aria-hidden="true"><div className="detail-photo skeleton" /><div className="panel skeleton" style={{ height: 320 }} /></div>
         ) : (
           <div className="empty" style={{ marginTop: 12 }}>
-            <p>This listing isn't in our current data. It may have sold or been taken down.</p>
+            <p>{failed ? "We couldn't load this listing. Check your connection and reload the page." : "This listing isn't in our current data. It may have sold or been taken down."}</p>
             <p style={{ marginTop: 8 }}><button className="btn-link" onClick={() => onBrowse()}>Browse current listings</button></p>
           </div>
         )}
@@ -80,10 +80,6 @@ export default function ListingView({ deal, listingId, loadingDeals, deals, onBr
   const engine = [deal.engine_size && `${Number(deal.engine_size).toFixed(1)}L`, deal.cylinders && `${deal.cylinders}-cyl`].filter(Boolean).join(" ");
   const facts = [deal.drivetrain, engine, FUEL_LABELS[deal.fuel], deal.doors && `${deal.doors} doors`,
     deal.seats && /suv|van/i.test(deal.body_type || "") && `${deal.seats} seats`].filter(Boolean).join(" · ");
-  const comps = deals
-    .filter((d) => d.listing_id !== deal.listing_id && d.make === deal.make && d.model === deal.model && Math.abs(d.year - deal.year) <= 1 && d.mileage != null)
-    .sort((a, b) => Math.abs(a.mileage - deal.mileage) - Math.abs(b.mileage - deal.mileage))
-    .slice(0, 4);
   // The listing's own length wins over the NHTSA one.
   const lengthRow = deal.overall_length != null ? ["Length", `${Number(deal.overall_length).toFixed(1)} in`] : null;
   const specsWithLength = !lengthRow ? specs

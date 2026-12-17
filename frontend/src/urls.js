@@ -23,6 +23,9 @@ export const apiQuery = (f) => {
   return q.toString();
 };
 
+// The API's sort for the listings: Featured is a shuffle that keeps one order for the visit's seed.
+export const sortQuery = (key, dir, seed) => (key === "featured" ? `sort=featured&seed=${seed}` : `sort=${key}&dir=${dir}`);
+
 // ── URLs ─────────────────────────────────────────────────────────────────────
 // Each view has a path and its inputs live in the query string, so Back works
 // and a filtered search or an estimate can be bookmarked or shared. Cloudflare

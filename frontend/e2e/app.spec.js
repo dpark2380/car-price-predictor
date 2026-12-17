@@ -1,6 +1,6 @@
 // The main paths through the site, on desktop and phone (see playwright.config.js).
 const { test, expect } = require("@playwright/test");
-const { mockApi } = require("./fixtures");
+const { DEALS, mockApi } = require("./fixtures");
 
 test.beforeEach(async ({ page }) => mockApi(page));
 
@@ -105,6 +105,36 @@ test("the theme toggle switches to dark and survives a reload", async ({ page })
   await expect(page.getByRole("button", { name: "Use light theme" })).toBeVisible();
 });
 
+test("the listings come a page at a time, and Show more adds the next page", async ({ page }) => {
+  const many = Array.from({ length: 70 }, (_, i) => ({ ...DEALS[2], listing_id: `p${i}`, year: 2000 + (i % 20), price: 10000 + i }));
+  await page.route("http://localhost:5001/api/deals?**", (route) => {
+    const q = new URL(route.request().url()).searchParams;
+    const offset = Number(q.get("offset")) || 0;
+    return route.fulfill({ json: many.slice(offset, offset + Number(q.get("limit"))) });
+  });
+  await page.route("http://localhost:5001/api/deals/count?**", (route) => route.fulfill({ json: { count: many.length, mpg: 0 } }));
+  await page.goto("/listings?sort=price");
+  await expect(page.getByRole("status")).toHaveText("70 results");
+  await expect(page.locator(".card-grid .card")).toHaveCount(60);
+  await page.getByRole("button", { name: "Show more cars (10 more)" }).click();
+  await expect(page.locator(".card-grid .card")).toHaveCount(70);
+  await expect(page.getByRole("button", { name: /^Show more cars/ })).toHaveCount(0);
+});
+
+test("Show more stops at a short page even when an older cached count promised more", async ({ page }) => {
+  const many = Array.from({ length: 65 }, (_, i) => ({ ...DEALS[2], listing_id: `p${i}`, price: 10000 + i }));
+  await page.route("http://localhost:5001/api/deals?**", (route) => {
+    const q = new URL(route.request().url()).searchParams;
+    const offset = Number(q.get("offset")) || 0;
+    return route.fulfill({ json: many.slice(offset, offset + Number(q.get("limit"))) });
+  });
+  await page.route("http://localhost:5001/api/deals/count?**", (route) => route.fulfill({ json: { count: 80 } }));
+  await page.goto("/listings?sort=price");
+  await page.getByRole("button", { name: "Show more cars (20 more)" }).click();
+  await expect(page.locator(".card-grid .card")).toHaveCount(65);
+  await expect(page.getByRole("button", { name: /^Show more cars/ })).toHaveCount(0);
+});
+
 test("cars without a photo get a short band, and the photo filter hides them", async ({ page }) => {
   await page.goto("/listings");
   const noPhoto = page.locator(".card").filter({ hasText: "2018 Toyota Corolla" });
@@ -146,13 +176,13 @@ test("a drivetrain filter narrows the list and the URL, and the listing shows it
 });
 
 test("a shared price-check link shows its car and progress while data loads", async ({ page }) => {
-  // Hold the full listings list so the dropdown options aren't there yet.
-  await page.route("http://localhost:5001/api/deals?min_score=0", async (route) => {
+  // Hold the dropdown options.
+  await page.route("http://localhost:5001/api/facets", async (route) => {
     await new Promise((r) => setTimeout(r, 1500));
     await route.fallback();
   });
   await page.goto("/price-check?make=honda&model=accord&year=2020&mileage=40000");
-  // Before the listings arrive (1.5 s), the dropdowns already show the car from the link.
+  // Before the options arrive (1.5 s), the dropdowns already show the car from the link.
   await expect(page.getByRole("button", { name: /^Make/ })).toHaveText("Honda", { timeout: 1000 });
   await expect(page.getByRole("button", { name: /^Model/ })).toHaveText("Accord", { timeout: 1000 });
   await expect(page.locator(".pc-result .value")).toHaveText("$21,300");

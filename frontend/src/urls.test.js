@@ -1,4 +1,4 @@
-import { EMPTY, apiQuery, fromUrlParams, toUrl } from "./urls";
+import { EMPTY, apiQuery, fromUrlParams, sortQuery, toUrl } from "./urls";
 
 const parse = (qs, view = "results") => fromUrlParams(new URLSearchParams(qs), view);
 
@@ -37,4 +37,10 @@ test("apiQuery maps URL names to the API's and the grade to its lowest score", (
   );
   expect(apiQuery({ ...EMPTY, grade: 5 })).toBe("min_score=90");
   expect(apiQuery({ ...EMPTY, drivetrain: "4wd", fuel: "diesel" })).toBe("drivetrain=4wd&fuel=diesel");
+});
+
+test("sortQuery sends the sort and its direction, or Featured with the seed", () => {
+  expect(sortQuery("price", "asc", "7")).toBe("sort=price&dir=asc");
+  expect(sortQuery("found", "desc", "7")).toBe("sort=found&dir=desc");
+  expect(sortQuery("featured", "desc", "7")).toBe("sort=featured&seed=7");
 });

@@ -1,15 +1,27 @@
+import { useEffect, useState } from "react";
 import { Select } from "./components/Select";
+import { API } from "./market/api";
 import { fmt$, fmtN, keep } from "./utils/format";
 import { carName } from "./market/format";
 
 // The price check form and its estimate. est holds the form's inputs; setEst merges a change into them.
-export default function PriceCheck({ est, setEst, estResult, setEstResult, estLoading, estError, runEstimate, deals, makeOptions, modelOptions, trimOptions, label, showListings }) {
+export default function PriceCheck({ est, setEst, estResult, setEstResult, estLoading, estError, runEstimate, makeOptions, modelOptions, trimOptions, label, showListings }) {
   const maxYearInput = new Date().getFullYear() + 1;
   const u = estResult?.used || {};
   const stale = estResult && (u.year !== est.year || u.mileage !== est.mileage || u.trim !== est.trim);
-  const matches = estResult
-    ? deals.filter((d) => d.make?.toLowerCase() === u.make && d.model?.toLowerCase() === u.model && String(d.year) === String(u.year)).length
-    : 0;
+  // How many listings are this make, model and year: the count the See listings button opens.
+  const [matches, setMatches] = useState(0);
+  const matchQuery = estResult ? new URLSearchParams({ make: u.make, model: u.model, min_year: u.year, max_year: u.year }).toString() : "";
+  useEffect(() => {
+    setMatches(0);
+    if (!matchQuery) return undefined;
+    const ctl = new AbortController();
+    fetch(`${API}/deals/count?${matchQuery}`, { signal: ctl.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setMatches(d.count))
+      .catch(() => {});
+    return () => ctl.abort();
+  }, [matchQuery]);
   const carTitle = `${u.year} ${carName(label(u.make), label(u.model))}`;
   return (
     <main className="wrap" id="main" tabIndex={-1}>
