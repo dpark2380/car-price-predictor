@@ -10,6 +10,7 @@ import argparse
 import csv
 import os
 import shutil
+import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -290,8 +291,25 @@ def main():
     except Exception:
         ping_healthcheck("/fail")
         raise
+    warm_api()
     purge_cloudflare_cache()
     ping_healthcheck()
+
+
+def warm_api() -> None:
+    """Have the API load this run's data before the purge, so the first visitor
+    neither waits for it nor gets the old data cached at Cloudflare. The API
+    marks answers from the previous data with X-Stale."""
+    for _ in range(60):
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:5001/api/stats", timeout=60) as r:
+                if not r.headers.get("X-Stale"):
+                    return
+        except Exception as e:
+            logger.warning(f"API warm-up failed: {e}")
+            return
+        time.sleep(2)
+    logger.warning("API still serving the previous data after 2 minutes")
 
 
 def purge_cloudflare_cache() -> None:

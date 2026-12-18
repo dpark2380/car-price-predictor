@@ -55,7 +55,7 @@ def _nosniff(resp):
     return resp
 
 
-def _db_version() -> float:
+def _file_version() -> float:
     """Changes whenever the pipeline writes the database, the model or its card, or the dealer-site check."""
     from ml.pipeline import MODEL_PATH
     from scraper.dealer_sites import DEALER_SITES_PATH
@@ -67,6 +67,49 @@ def _db_version() -> float:
             return 0.0
     return max(mtime(p) for p in ("car_intel.db", DEALER_SITES_PATH, MODEL_PATH,
                                   os.path.join(os.path.dirname(MODEL_PATH), "model_card.json")))
+
+
+_live = {"v": None}          # the data version being served
+_rebuild = threading.Lock()  # one rebuild at a time
+
+
+def _db_version() -> float:
+    """
+    The data version to serve. After a write, visitors keep getting the previous
+    version (instantly) while one background thread loads the new one; only a
+    fresh process waits, and its first requests queue instead of each loading.
+    """
+    v = _file_version()
+    if v == _live["v"]:
+        return v
+    boot = _live["v"] is None
+    if not _rebuild.acquire(blocking=boot):
+        return _live["v"]  # a rebuild is already running
+
+    def build():
+        try:
+            new = _file_version()  # read again: another thread may have loaded a later one while this waited
+            if new != _live["v"]:
+                _deal_records(new), _market_cars(new), _stats(new)
+                _live["v"] = new
+        finally:
+            _rebuild.release()
+    if boot:
+        build()
+    else:
+        try:
+            threading.Thread(target=build, daemon=True).start()
+        except RuntimeError:  # no thread to spare: try again on a later request
+            _rebuild.release()
+    return _live["v"]
+
+
+@app.after_request
+def _mark_stale(resp):
+    """The nightly run waits for this header to clear before it purges Cloudflare."""
+    if _file_version() != _live["v"]:
+        resp.headers["X-Stale"] = "1"
+    return resp
 
 
 def db_cached(*params, maxsize=8):
@@ -186,7 +229,7 @@ def _extras(c):
             "engine_size": sf(g("engine_size")), "cylinders": si(g("cylinders")), "doors": si(g("doors")), "seats": si(g("seats"))}
 
 
-@functools.lru_cache(maxsize=1)
+@functools.lru_cache(maxsize=2)
 def _deal_records(version):
     """Every graded, non-stale listing as API rows, best deal first. version: _db_version()."""
     session = get_db()
@@ -546,7 +589,7 @@ def history():
 
 # ── Market pages: aggregates over the latest active row per VIN, recomputed once per DB change ──
 
-@functools.lru_cache(maxsize=1)
+@functools.lru_cache(maxsize=2)
 def _market_cars(version):
     session = get_db()
     try:
@@ -659,19 +702,18 @@ def photos():
     return jsonify(json.loads(car.photo_urls) if car.photo_urls else [car.photo_url] if car.photo_url else [])
 
 
-@app.route("/api/stats")
-@db_cached()
-def stats():
+@functools.lru_cache(maxsize=2)
+def _stats(version):
     session = get_db()
     try:
         repo = ListingRepository(session)
         df = repo.get_active_listings_df()
         if df is None or df.empty:
-            return jsonify({})
+            return {}
 
-        return jsonify({
+        return {
             "active_listings": int(repo.count_active()),
-            "graded_listings": len(_deal_records(_db_version())),  # what the site shows, rated or not
+            "graded_listings": len(_deal_records(version)),  # what the site shows, rated or not
             "makes":           int(df["make"].nunique()) if "make" in df else 0,
             "models":          int(df["model"].nunique()) if "model" in df else 0,
             "avg_price":       sf(df["price"].mean()) if "price" in df else None,
@@ -680,9 +722,15 @@ def stats():
             "avg_mileage":     sf(df["mileage"].mean()) if "mileage" in df else 0,
             # When the pipeline last wrote the data, not when this was served.
             "last_updated":    datetime.fromtimestamp(os.path.getmtime("car_intel.db"), timezone.utc).isoformat()
-        })
+        }
     finally:
         session.close()
+
+
+@app.route("/api/stats")
+@db_cached()
+def stats():
+    return jsonify(_stats(_db_version()))
 
 
 _model_cache: dict = {}

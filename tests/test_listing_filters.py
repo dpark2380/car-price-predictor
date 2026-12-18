@@ -3,6 +3,8 @@ tests/test_listing_filters.py — new listing fields, colour/fuel families, /api
 Run: PYTHONPATH=. python3 tests/test_listing_filters.py
 """
 import json
+import threading
+import time
 
 import api
 import market
@@ -139,6 +141,33 @@ def test_facets_and_one_listing():
         assert c.get("/api/listing?id=gone").get_json() == {"deal": None, "comps": []}
     finally:
         api._deal_records = real
+
+
+def test_a_data_write_serves_the_previous_data_until_the_new_data_has_loaded():
+    c = api.app.test_client()
+    c.get("/api/deals/count")  # a fresh process loads once
+    real_version, real_records = api._file_version, api._deal_records
+    new, loaded = real_version() + 1, threading.Event()
+
+    def slow(version):
+        if version == new:
+            loaded.wait(5)
+        return real_records(version)
+    api._file_version, api._deal_records = (lambda: new), slow
+    try:
+        r = c.get("/api/deals/count")  # answers at once, from the previous data
+        assert r.status_code == 200 and r.headers.get("X-Stale") == "1" and api._live["v"] != new
+        loaded.set()
+        for _ in range(200):
+            if api._live["v"] == new:
+                break
+            time.sleep(0.05)
+        assert api._live["v"] == new and "X-Stale" not in c.get("/api/deals/count").headers
+    finally:
+        loaded.set()
+        api._file_version, api._deal_records = real_version, real_records
+        with api._rebuild:  # no load still running
+            api._live["v"] = None
 
 
 if __name__ == "__main__":
