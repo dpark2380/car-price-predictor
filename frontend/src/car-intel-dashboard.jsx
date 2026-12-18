@@ -23,11 +23,12 @@ const GRADE_CHOICES = [
 ];
 
 // One shuffle order per visit, so a reload or a second page of cars doesn't reorder the list.
+// One of 50 orders, so Cloudflare usually has the first page of a visit's order saved.
 const SEED = (() => {
   try {
     const saved = sessionStorage.getItem("carintel-seed");
     if (saved) return saved;
-    const fresh = String(Math.floor(Math.random() * 1e9));
+    const fresh = String(Math.floor(Math.random() * 50));
     sessionStorage.setItem("carintel-seed", fresh);
     return fresh;
   } catch (e) {

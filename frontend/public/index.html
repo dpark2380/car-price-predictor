@@ -11,16 +11,15 @@
       content="Search used car listings graded against market value, and check what any make, model and year should cost."
     />
     <!--
-      Restore saved theme before first paint to avoid a flash of the wrong
-      theme. Pure progressive enhancement: with JS disabled (or no saved
-      preference) the page renders the default light theme via CSS alone.
+      Runs before first paint: restores the saved theme (no flash of the wrong
+      one), loads the fonts without holding up the app, and starts the data
+      every page needs. A file, not inline, so the CSP can forbid inline scripts.
     -->
     <script src="%PUBLIC_URL%/theme-init.js"></script>
     <!-- The API's origin: the first listings request skips the connection setup. -->
     <link rel="preconnect" href="https://cars-api.danielpark.fyi" crossorigin />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;600&family=Red+Hat+Mono&family=Red+Hat+Text:wght@400;500;600&display=swap" />
     <link rel="apple-touch-icon" href="%PUBLIC_URL%/logo192.png" />
     <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
     <title>Car Intel</title>
