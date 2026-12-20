@@ -285,6 +285,16 @@ def main():
             session.close()
         return
 
+    # launchd also starts this at boot (RunAtLoad) to catch up a missed 10:00 run.
+    # After a power cut on a day that already ran, that would only spend calls and retrain on the same data.
+    today = datetime.now().date().isoformat()
+    if LAST_RUN.exists() and LAST_RUN.read_text().strip() == today:
+        logger.info("Full run already done today; skipping")
+        return
+    if not wait_for_network():
+        logger.error("No network after 10 minutes; skipping this run")
+        ping_healthcheck("/fail")
+        return
     logger.info("Running all jobs once…")
     try:
         run_all(engine)
@@ -294,6 +304,22 @@ def main():
     warm_api()
     purge_cloudflare_cache()
     ping_healthcheck()
+    LAST_RUN.write_text(today)
+
+
+LAST_RUN = Path("data/last_full_run.txt")
+
+
+def wait_for_network(tries: int = 60) -> bool:
+    """True once MarketCheck's host answers; after a power cut the Mac boots before the router does."""
+    import socket
+    for _ in range(tries):
+        try:
+            socket.create_connection(("mc-api.marketcheck.com", 443), timeout=5).close()
+            return True
+        except OSError:
+            time.sleep(10)
+    return False
 
 
 def warm_api() -> None:

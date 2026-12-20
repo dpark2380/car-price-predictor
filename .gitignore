@@ -28,6 +28,7 @@ frontend/.env.*
 data/api_usage.json
 data/page_cursor.json
 data/zip_cursor.json
+data/last_full_run.txt
 data/main_zip_cursor.json
 data/cursors/
 data
