@@ -6,6 +6,7 @@ import { API } from "./market/api";
 import { carName } from "./market/format";
 import { BrandMark, CardSkeleton, DealPill, FUEL_LABELS, ListingCard, ThemeToggle, isPlainClick } from "./components/ui";
 import ListingView from "./ListingView";
+import { Deck } from "./components/Deck";
 import PriceCheck from "./PriceCheck";
 import { EMPTY, EMPTY_EST, PATHS, SORTS, apiQuery, fromUrl, listingPath, sortQuery, toUrl } from "./urls";
 
@@ -45,13 +46,16 @@ const clean = (rows) =>
     photo_url: /^https:\/\//i.test(d.photo_url || "") ? d.photo_url : null,
   }));
 
+// [score for its pill, key in the model card's live.grades, meaning]
 const GRADE_MEANINGS = [
-  [95, "Well below what similar cars list for, far outside our estimate's usual margin of error."],
-  [75, "Clearly below what similar cars list for."],
-  [50, "Within the normal range for this car, mileage and year."],
-  [25, "Above what similar cars list for."],
-  [5, "Well above what similar cars list for."],
+  [95, "great", "Well below what similar cars list for, far outside our estimate's usual margin of error."],
+  [75, "good", "Clearly below what similar cars list for."],
+  [50, "fair", "Within the normal range for this car, mileage and year."],
+  [25, "high", "Above what similar cars list for."],
+  [5, "over", "Well above what similar cars list for."],
+  [null, "nr", "We've seen no other dealer's car like this, or only one or two with a price far from this one, so there is nothing reliable to compare it with."],
 ];
+const DECK = 6; // cars in the home page's deck; the next four sit below it
 
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const fmtUpdated = (iso) =>
@@ -118,7 +122,8 @@ export default function CarIntelDashboard() {
   const [listing, setListing] = useState({ id: null, deal: null, comps: [], loading: true }); // the open listing
   const [stats, setStats] = useState({});
   const [apiError, setApiError] = useState(false);
-  const [medianErr, setMedianErr] = useState(null); // the model card's median error, percent
+  const [modelCard, setModelCard] = useState(null); // the model's test errors and today's grade counts
+  const [hl, setHl] = useState(""); // the grade hovered in How prices are graded
 
   const [est, setEstAll] = useState(initial.view === "estimator" ? initial.est : EMPTY_EST);
   const setEst = (patch) => setEstAll((e) => ({ ...e, ...patch }));
@@ -143,7 +148,7 @@ export default function CarIntelDashboard() {
       .then((rows) => setPreview(clean(rows)))
       .catch(() => {});
     load("stats", `${API}/stats`, setStats);
-    fetch(`${API}/model-card`).then((r) => (r.ok ? r.json() : null)).then((d) => setMedianErr(d?.card?.test?.median_ape ?? null)).catch(() => {});
+    fetch(`${API}/model-card`).then((r) => (r.ok ? r.json() : null)).then(setModelCard).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -455,75 +460,99 @@ export default function CarIntelDashboard() {
 
   // ── HOME ────────────────────────────────────────────────────────────────────
   if (view === "home") {
+    const medianErr = modelCard?.card?.test?.median_ape;
+    const grades = modelCard?.live?.grades;
+    const rest = topDeals.slice(DECK, DECK + 4);
+    const allDeals = (
+      <NavLink to="results" view={view} className="more" onNavigate={() => showListings()}>See all deals</NavLink>
+    );
     return (
       <>
         {header}
-        <main className="wrap" id="main" tabIndex={-1}>
-          <h1 id="search-title" className="page-title">Search {total ? fmtN(total) : ""} used cars</h1>
-          {medianErr != null && (
-            <p className="note" style={{ marginTop: -8, marginBottom: 20 }}>
-              Grades come from a price model whose estimates are typically within {medianErr.toFixed(1)}% of the asking price. <a {...pathLink("/market/method")}>How the model works</a>
-            </p>
-          )}
-          <section className="search-panel" aria-labelledby="search-title">
-            <div className="search-grid">{primaryRow(() => setView("results"))}</div>
-            <div className="quick-links">
-              <button className="chip" onClick={() => showListings({ grade: 4 }, true)}>Good deals</button>
-              <button className="chip" onClick={() => showListings({ price_to: "15000" }, true)}>Under $15,000</button>
-              <button className="chip" onClick={() => showListings({ miles_to: "50000" }, true)}>Under 50,000 miles</button>
-              <button className="chip" onClick={() => showListings({ year_from: String(new Date().getFullYear() - 3) }, true)}>3 years old or newer</button>
+        <main className="wrap home" id="main" tabIndex={-1}>
+          <section className="hero" aria-labelledby="search-title">
+            <div>
+              <h1 id="search-title" className="settle">Used cars, graded on price.</h1>
+              <p className="lead settle" style={{ "--i": 1 }}>
+                Search {total ? <b className="num">{fmtN(total)}</b> : ""} listings across the western US. Each asking price is compared with what similar cars list for
+                {medianErr != null ? <>; our estimates are typically within <b className="num">{medianErr.toFixed(1)}%</b>.</> : "."}{" "}
+                <a {...pathLink("/market/method")}>How the model works</a>
+              </p>
+              <div className="search-panel settle" style={{ "--i": 2 }}>
+                <div className="search-grid">{primaryRow(() => setView("results"))}</div>
+              </div>
+              <div className="quick-links settle" style={{ "--i": 3 }}>
+                <button className="chip" onClick={() => showListings({ grade: 4 }, true)}>Good deals</button>
+                <button className="chip" onClick={() => showListings({ price_to: "15000" }, true)}>Under $15,000</button>
+                <button className="chip" onClick={() => showListings({ miles_to: "50000" }, true)}>Under 50,000 miles</button>
+                <button className="chip" onClick={() => showListings({ year_from: String(new Date().getFullYear() - 3) }, true)}>3 years old or newer</button>
+              </div>
+            </div>
+            <div className="deck-zone settle" style={{ "--i": 2 }}>
+              <div className="deck-head">
+                <h2 id="best-title">Priced furthest below market</h2>
+                {allDeals}
+              </div>
+              <Deck deals={topDeals.slice(0, DECK)} onOpen={openListing} label="Priced furthest below market" />
             </div>
           </section>
 
-          <section className="section" aria-labelledby="best-title">
-            <div className="section-head">
-              <h2 id="best-title">Priced furthest below market</h2>
-              <NavLink to="results" view={view} className="btn-link" onNavigate={() => showListings()}>
-                See all deals
-              </NavLink>
-            </div>
-            <div className="card-grid four">
-              {topDeals.length
-                ? topDeals.slice(0, 4).map((d) => <ListingCard key={d.listing_id} {...cardProps(d)} />)
-                : [0, 1, 2, 3].map((i) => <CardSkeleton key={i} />)}
-            </div>
-          </section>
+          {rest.length > 0 && (
+            <section className="sec" aria-labelledby="also-title">
+              <div className="sec-head">
+                <h2 id="also-title">Also well below market</h2>
+                {allDeals}
+              </div>
+              <div className="card-grid four">
+                {rest.map((d) => <ListingCard key={d.listing_id} {...cardProps(d)} />)}
+              </div>
+            </section>
+          )}
 
           {bodyCounts.length > 0 && (
-            <section className="section" aria-labelledby="body-title">
-              <div className="section-head">
+            <section className="sec" aria-labelledby="body-title">
+              <div className="sec-head">
                 <h2 id="body-title">Shop by body type</h2>
               </div>
-              <div className="body-tiles">
+              <div className="bodies">
                 {bodyCounts.slice(0, 8).map(([b, n]) => (
-                  <button key={b} className="body-tile" onClick={() => showListings({ body: b })}>
-                    <strong>{b}</strong>
-                    <span className="num">{fmtN(n)} listings</span>
-                  </button>
+                  <a key={b} href={toUrl("results", { body: b })} title={`${fmtN(n)} listings`}
+                    onClick={(e) => { if (!isPlainClick(e)) return; e.preventDefault(); showListings({ body: b }); }}>
+                    {/s$/i.test(b) ? b : `${b}s`}
+                  </a>
                 ))}
               </div>
             </section>
           )}
 
-          <section className="section" aria-labelledby="grades-title">
-            <div className="section-head">
+          <section className="sec grades" aria-labelledby="grades-title" data-hl={hl || undefined}>
+            <div>
               <h2 id="grades-title">How prices are graded</h2>
+              <p>
+                Each listing is compared with what our model expects similar cars to list for, allowing for how accurate that estimate usually is at that price. It can't see condition, options or service history, so always check the car itself.
+              </p>
+              {medianErr != null && <>
+                <span className="err num">{medianErr.toFixed(1)}%</span>
+                <p>median error on {fmtN(modelCard.card.test.n)} held-out cars. <a {...pathLink("/market/method")}>Read the method</a></p>
+              </>}
             </div>
-            <ul className="grade-scale">
-              {GRADE_MEANINGS.map(([score, text]) => (
-                <li key={score}>
-                  <DealPill score={score} />
-                  <div>{text}</div>
-                </li>
-              ))}
-              <li>
-                <DealPill score={null} />
-                <div>We've seen no other dealer's car like this, or only one or two with a price far from this one, so there is nothing reliable to compare it with.</div>
-              </li>
-            </ul>
-            <p className="note">
-              Each listing is compared with what our model expects similar cars to list for, allowing for how accurate that estimate usually is at that price. It can't see condition, options or service history, so always check the car itself.
-            </p>
+            <div>
+              {grades && <>
+                <div className="dist" aria-hidden="true">
+                  {GRADE_MEANINGS.map(([, k]) => <i key={k} data-k={k} className={hl === k ? "on" : undefined} style={{ flexGrow: grades[k] || 0 }} />)}
+                </div>
+                <p className="dist-note">Grades across {fmtN(modelCard.live.cars_listed)} listings in today's market data</p>
+              </>}
+              <ul className="glist">
+                {GRADE_MEANINGS.map(([score, k, text]) => (
+                  <li key={k} data-k={k} className={hl === k ? "on" : undefined} onMouseEnter={() => setHl(k)} onMouseLeave={() => setHl("")}>
+                    <DealPill score={score} />
+                    <div>{text}</div>
+                    {grades && <span className="n num">{fmtN(grades[k] || 0)}</span>}
+                  </li>
+                ))}
+              </ul>
+            </div>
           </section>
         </main>
         {footer}

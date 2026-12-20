@@ -9,11 +9,26 @@ const noSideScroll = (page) =>
 
 test("home shows the top deals with photos and links to the listings", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/Search 3 used cars/);
-  await expect(page.locator(".card-grid.four .card")).toHaveCount(2); // the car without a photo is left out
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Used cars, graded on price.");
+  await expect(page.locator(".home .lead")).toContainText("Search 3 listings");
+  await expect(page.locator(".deck .dcard")).toHaveCount(2); // the car without a photo is left out
+  // Only the front card's title is a reachable link to its listing.
+  await expect(page.locator(".deck").getByRole("link")).toHaveCount(1);
+  await expect(page.locator(".deck").getByRole("link")).toHaveAttribute("href", /^\/listings\//);
   expect(await noSideScroll(page)).toBe(true);
   await page.getByRole("button", { name: "Show 3 cars" }).click();
   await expect(page).toHaveURL(/\/listings$/);
+});
+
+test("the home deck advances with the next button and the arrow keys", async ({ page }) => {
+  await page.goto("/");
+  const count = page.locator(".deck-ctl [aria-live=polite]");
+  await expect(count).toHaveText("1 of 2");
+  await page.getByRole("button", { name: "Next car" }).click();
+  await expect(count).toHaveText("2 of 2");
+  await page.locator(".deck").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(count).toHaveText("1 of 2");
 });
 
 test("a filter picked from the dropdown narrows the results and the URL", async ({ page }) => {
