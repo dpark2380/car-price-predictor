@@ -170,6 +170,31 @@ def test_a_data_write_serves_the_previous_data_until_the_new_data_has_loaded():
             api._live["v"] = None
 
 
+def test_a_failed_load_keeps_serving_and_waits_before_retrying():
+    c = api.app.test_client()
+    c.get("/api/deals/count")
+    real_version, real_records = api._file_version, api._deal_records
+    new, tries = real_version() + 2, []
+
+    def broken(version):
+        if version == new:
+            tries.append(1)
+            raise RuntimeError("bad data")
+        return real_records(version)
+    api._file_version, api._deal_records = (lambda: new), broken
+    try:
+        for _ in range(5):
+            assert c.get("/api/deals/count").status_code == 200
+            with api._rebuild:  # let any load thread finish
+                pass
+        assert len(tries) == 1 and api._live["v"] != new
+    finally:
+        api._file_version, api._deal_records = real_version, real_records
+        with api._rebuild:
+            api._live["v"] = None
+            api._live.pop("retry_at", None)
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

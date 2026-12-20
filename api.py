@@ -10,6 +10,7 @@ import os
 import random
 import re
 import threading
+import time
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -86,12 +87,21 @@ def _db_version() -> float:
     if not _rebuild.acquire(blocking=boot):
         return _live["v"]  # a rebuild is already running
 
+    if not boot and time.monotonic() < _live.get("retry_at", 0):
+        _rebuild.release()
+        return _live["v"]
+
     def build():
         try:
             new = _file_version()  # read again: another thread may have loaded a later one while this waited
             if new != _live["v"]:
                 _deal_records(new), _market_cars(new), _stats(new)
                 _live["v"] = new
+        except Exception:
+            logger.exception("Loading the new data failed; serving the previous data, retrying in a minute")
+            _live["retry_at"] = time.monotonic() + 60
+            if boot:
+                raise
         finally:
             _rebuild.release()
     if boot:
@@ -112,7 +122,7 @@ def _mark_stale(resp):
     return resp
 
 
-def db_cached(*params, maxsize=8):
+def db_cached(*params, maxsize=8, fresh=False):
     """
     Serve a GET endpoint's response from memory until the pipeline next writes
     the database. Only the named query params form the key, so junk params
@@ -129,7 +139,8 @@ def db_cached(*params, maxsize=8):
         @functools.wraps(view)
         def wrapper(**url_parts):
             key = (tuple(url_parts.items()), tuple(request.args.get(p, "") for p in params))
-            body, status, mimetype = compute(_db_version(), key)
+            # fresh: the view reads rows the API itself just wrote (on-demand history), so key on the files
+            body, status, mimetype = compute(_file_version() if fresh else _db_version(), key)
             return app.response_class(body, status=status, mimetype=mimetype)
         return wrapper
     return deco
@@ -636,7 +647,7 @@ def model_card():
 
 
 @app.route("/api/car/<vin>")
-@db_cached(maxsize=256)
+@db_cached(maxsize=256, fresh=True)
 def car(vin):
     """One active listing for the car page: summary, rating, price history (ours plus any stored MarketCheck
     history, see /api/history) and the asking prices of the same make, model and year."""

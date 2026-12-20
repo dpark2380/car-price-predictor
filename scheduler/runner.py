@@ -10,6 +10,7 @@ import argparse
 import csv
 import os
 import shutil
+import subprocess
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -287,8 +288,9 @@ def main():
 
     # launchd also starts this at boot (RunAtLoad) to catch up a missed 10:00 run.
     # After a power cut on a day that already ran, that would only spend calls and retrain on the same data.
+    # Only that boot start is skipped: a manual `launchctl kickstart` still runs.
     today = datetime.now().date().isoformat()
-    if LAST_RUN.exists() and LAST_RUN.read_text().strip() == today:
+    if minutes_since_boot() < 15 and LAST_RUN.exists() and LAST_RUN.read_text().strip() == today:
         logger.info("Full run already done today; skipping")
         return
     if not wait_for_network():
@@ -301,9 +303,9 @@ def main():
     except Exception:
         ping_healthcheck("/fail")
         raise
-    warm_api()
+    fresh = warm_api()
     purge_cloudflare_cache()
-    ping_healthcheck()
+    ping_healthcheck("" if fresh else "/fail")
     LAST_RUN.write_text(today)
 
 
@@ -322,7 +324,12 @@ def wait_for_network(tries: int = 60) -> bool:
     return False
 
 
-def warm_api() -> None:
+def minutes_since_boot() -> float:
+    out = subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True).stdout  # "{ sec = 1766202482, usec = ... } ..."
+    return (time.time() - int(out.split("sec = ")[1].split(",")[0])) / 60
+
+
+def warm_api() -> bool:
     """Have the API load this run's data before the purge, so the first visitor
     neither waits for it nor gets the old data cached at Cloudflare. The API
     marks answers from the previous data with X-Stale."""
@@ -330,12 +337,13 @@ def warm_api() -> None:
         try:
             with urllib.request.urlopen("http://127.0.0.1:5001/api/stats", timeout=60) as r:
                 if not r.headers.get("X-Stale"):
-                    return
+                    return True
         except Exception as e:
             logger.warning(f"API warm-up failed: {e}")
-            return
+            return False
         time.sleep(2)
-    logger.warning("API still serving the previous data after 2 minutes")
+    logger.error("API still serving the previous data after 2 minutes")
+    return False
 
 
 def purge_cloudflare_cache() -> None:

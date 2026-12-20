@@ -9,13 +9,14 @@ import { Crumbs, ErrorBox, KeyFacts, Section, Skeleton, Src } from "./parts";
 const SOURCE = { scrape: "nightly scrape", ref: "dealer's earlier price", marketcheck: "MarketCheck" };
 
 export default function CarView({ vin }) {
-  const { data: car, error, reload } = useApi(`/car/${encodeURIComponent(vin)}`);
+  const [fresh, setFresh] = useState(""); // set after a full-history lookup: a new URL, so no cached copy answers
+  const { data: car, error, reload } = useApi(`/car/${encodeURIComponent(vin)}${fresh}`);
   useEffect(() => {
     document.title = car ? `${car.year} ${carName(car.make, car.model)} price history | Car Intel` : "Car | Car Intel";
   }, [car]);
   if (error) return <ErrorBox error={error} onRetry={reload} notFound={error.status === 404 || error.status === 400 ? "We have no current listing for this VIN." : null} back={{ to: "/market", text: "See the market" }} />;
   if (!car) return <Skeleton label="Loading the car" />;
-  return <CarPage car={car} reload={reload} />;
+  return <CarPage car={car} reload={() => setFresh(`?full=${Date.now()}`)} />;
 }
 
 function CarPage({ car, reload }) {
