@@ -1,8 +1,10 @@
 # scraper/api_usage.py
 from __future__ import annotations
 
+import fcntl
 import json
 import os
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -20,16 +22,24 @@ def _read_usage() -> dict:
         return {"days": {}, "total": 0}
     try:
         return json.loads(USAGE_PATH.read_text())
-    except Exception:
-        # If file is corrupted, don't crash the pipeline
-        return {"days": {}, "total": 0}
+    except ValueError as e:
+        # Reading a damaged counter as zero would switch off every budget guard; stop the calls instead.
+        raise RuntimeError(f"{USAGE_PATH} is unreadable; fix or restore it before making MarketCheck calls") from e
 
 
 def _atomic_write(path: Path, payload: dict) -> None:
+    """Write to a unique temp file, flush it to disk, then swap it in, so a power cut leaves the old file or the new one."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True))
-    os.replace(tmp_path, path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(payload, indent=2, sort_keys=True))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def increment_call(n: int = 1) -> None:
@@ -38,13 +48,15 @@ def increment_call(n: int = 1) -> None:
     if n <= 0:
         return
 
-    usage = _read_usage()
-    usage.setdefault("total", 0)
-    day_obj = usage.setdefault("days", {}).setdefault(_today_key(), {"total": 0})
-    usage["total"] += n
-    day_obj["total"] = day_obj.get("total", 0) + n
-
-    _atomic_write(USAGE_PATH, usage)
+    USAGE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(USAGE_PATH.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # the API and the pipeline both count calls
+        usage = _read_usage()
+        usage.setdefault("total", 0)
+        day_obj = usage.setdefault("days", {}).setdefault(_today_key(), {"total": 0})
+        usage["total"] += n
+        day_obj["total"] = day_obj.get("total", 0) + n
+        _atomic_write(USAGE_PATH, usage)
 
 
 def month_total() -> int:

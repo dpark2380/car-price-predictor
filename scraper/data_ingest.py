@@ -330,6 +330,9 @@ def _log_call(search: dict, body: dict) -> None:
         logger.warning(f"  Could not write {SCRAPE_CALLS_LOG}: {e}")
 
 
+failed_calls = 0  # MarketCheck search calls that errored this process (not 422 resets); the runner checks it
+
+
 def fetch_listings(
     page_cursor_path: Path,
     zip_cursor_path: Path,
@@ -349,6 +352,7 @@ def fetch_listings(
       - if any call returns < rows_per_call -> treat as last page, reset to 0
       - else advance cursor by max_calls (wrap by pages_in_rotation)
     """
+    global failed_calls
     all_listings: list = []
 
     if pages_in_rotation < 1:
@@ -429,10 +433,12 @@ def fetch_listings(
             else:
                 logger.warning(f"  Marketcheck call failed: {_redact(e)}")
                 reset_to_zero = False
+                failed_calls += 1
             break
         except Exception as e:
             logger.warning(f"  Marketcheck call failed: {_redact(e)}")
             reset_to_zero = False
+            failed_calls += 1
             break
 
     # Cursor update for next run

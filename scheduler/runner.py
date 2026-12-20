@@ -23,7 +23,7 @@ from db.repository import ListingRepository, PredictionRepository
 from db.validation import run_validation
 from scraper.api_usage import NY_TZ, month_total
 from scraper.data_ingest import scrape_search, CALLS_PER_TARGET, MONTHLY_CALL_BUDGET, TARGET_PARAMS
-from scraper import dealer_sites, vehicle_photos, vehicle_specs
+from scraper import data_ingest, dealer_sites, vehicle_photos, vehicle_specs
 from ml import pipeline
 from env_utils import env_int
 
@@ -126,10 +126,12 @@ def scrape_job(repo: ListingRepository):
     total_new = 0
     total_upd = 0
     target_names = []
+    fetched = 0
 
     for name in TARGET_PARAMS:
         logger.info(f"  Scraping: {name}")
         listings = scrape_search(search_target=name) or []
+        fetched += len(listings)
         if listings:
             ins, upd = repo.upsert_listings(listings)
             total_new += ins
@@ -143,6 +145,7 @@ def scrape_job(repo: ListingRepository):
         f"deactivated={deactivated} (unseen {INACTIVE_AFTER_DAYS}+ days) active={total_active}"
     )
     log_scrape(total_new, total_upd, total_active, target_names)
+    return fetched
 
 
 def month_end_topup(repo, now: datetime | None = None) -> int:
@@ -220,6 +223,9 @@ def dealer_check_job(repo: ListingRepository):
     urls = repo.session.query(CarListing.url).filter(CarListing.is_active == 1).all()
     hosts = {dealer_sites.host_of(u) for (u,) in urls} - {None}
     down = dealer_sites.find_down(hosts)
+    if len(down) > len(hosts) / 2:  # normally about a fifth: this is our network, not the dealers
+        logger.warning(f"Dealer check: {len(down)} of {len(hosts)} unreachable, so keeping the previous results")
+        return
     dealer_sites.save_down(down, len(hosts))
     logger.info(f"▶ Dealer sites checked: {len(down)} of {len(hosts)} unreachable")
 
@@ -235,7 +241,10 @@ def run_all(engine):
     repo = ListingRepository(session)
     pred = PredictionRepository(session)
     try:
-        scrape_job(repo)
+        failed_before = data_ingest.failed_calls
+        if not scrape_job(repo) and data_ingest.failed_calls > failed_before:
+            # A bad key or a spent quota would otherwise "succeed" nightly while listings age off the site.
+            raise RuntimeError("Every MarketCheck search call failed; stopping before retraining on unchanged data")
         month_end_topup(repo)
         ml_train_job(repo)
         score_job(repo, pred)

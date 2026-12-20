@@ -26,6 +26,8 @@ frontend/.env.*
 # OS
 .DS_Store
 data/api_usage.json
+data/api_usage.lock
+data/*.tmp
 data/page_cursor.json
 data/zip_cursor.json
 data/last_full_run.txt
