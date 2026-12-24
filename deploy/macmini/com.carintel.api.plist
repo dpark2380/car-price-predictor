@@ -32,10 +32,6 @@
         <string>__REPO__</string>
         <key>HOME</key>
         <string>/Users/__USER__</string>
-        <!-- macOS kills a forked gunicorn worker the first time it makes an outbound
-             HTTPS call (the on-demand MarketCheck lookups) unless this is set. -->
-        <key>OBJC_DISABLE_INITIALIZE_FORK_SAFETY</key>
-        <string>YES</string>
     </dict>
 
     <key>RunAtLoad</key>

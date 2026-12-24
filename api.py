@@ -27,6 +27,10 @@ from scraper import vehicle_specs
 from scraper.api_usage import month_total
 from scraper.data_ingest import CALL_CAP, extract, mc_get
 
+# macOS kills a forked gunicorn worker that asks the system for proxy settings, which
+# requests does on every outbound call. No proxy is used here, so skip the lookup.
+os.environ["no_proxy"] = "*"
+
 app = Flask(__name__)
 # Browsers may call the API only from the public dashboard, the Mac mini's LAN
 # dashboard and local dev. Not access control (curl ignores CORS): it stops
