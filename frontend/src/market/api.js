@@ -3,8 +3,25 @@ import { useCallback, useEffect, useState } from "react";
 // Same base URL the rest of the site uses (set REACT_APP_API_URL at build time).
 export const API = process.env.REACT_APP_API_URL || "http://localhost:5001/api";
 
+// A 429 or a network failure is retried after each of these waits (seconds). The live 429 has no CORS headers, so fetch
+// reports it as a network failure, and Cloudflare then blocks for 10 s: the second wait outlasts that.
+const WAITS = [2, 9];
+
 export async function getJson(path, signal) {
-  const res = await fetch(`${API}${path}`, { signal });
+  let res;
+  for (const wait of [...WAITS, null]) {
+    res = await fetch(`${API}${path}`, { signal }).catch((e) => {
+      if (e.name === "AbortError" || wait == null) throw e;
+      return null;
+    });
+    if ((res && res.status !== 429) || wait == null) break;
+    const secs = Math.min(Number(res?.headers.get("Retry-After")) || wait, 10);
+    // An abort ends the wait early, and the next fetch then rejects with AbortError.
+    await new Promise((done) => {
+      setTimeout(done, secs * 1000);
+      signal?.addEventListener("abort", done, { once: true });
+    });
+  }
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     const err = new Error(body?.error || `${res.status}`);

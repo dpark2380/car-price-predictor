@@ -6,6 +6,8 @@ import json
 import threading
 import time
 
+import pandas as pd
+
 import api
 import market
 from scraper.data_ingest import map_listing
@@ -138,9 +140,18 @@ def test_facets_and_one_listing():
         one = c.get("/api/listing?id=V3-x").get_json()   # same spelling, year within one, nearest mileage first
         assert one["deal"]["listing_id"] == "V3-x" and [r["listing_id"] for r in one["comps"]] == ["V4-x", "V2-x"]
         assert c.get("/api/listing?id=V2-old").get_json()["deal"]["listing_id"] == "V2-x"                            # relisted car
-        assert c.get("/api/listing?id=gone").get_json() == {"deal": None, "comps": []}
+        assert c.get("/api/listing?id=gone").get_json() == {"deal": None, "comps": [], "photos": [], "specs": []}
     finally:
         api._deal_records = real
+
+
+def test_placeholder_photos_are_blanked():
+    df = pd.DataFrame([("Kia", "K4", 2026, "stock.jpg"), ("Kia", "K4", 2026, "stock.jpg"),   # same car, stock photo: kept
+                       ("Kia", "K4", 2026, "logo.jpg"), ("Ford", "F-150", 2020, "logo.jpg"),  # one image, two cars
+                       ("Mazda", "CX-5", 2024, "x/Coming_Soon.jpg"), ("Audi", "A4", 2020, "a.jpg"), ("Audi", "A4", 2020, None)],
+                      columns=["make", "model", "year", "photo_url"])
+    got = [u if isinstance(u, str) else None for u in api._real_photos(df)]
+    assert got == ["stock.jpg", "stock.jpg", None, None, None, "a.jpg", None]
 
 
 def test_a_data_write_serves_the_previous_data_until_the_new_data_has_loaded():

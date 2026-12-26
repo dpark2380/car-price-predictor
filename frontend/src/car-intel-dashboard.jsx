@@ -1,8 +1,8 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { fmt$, fmtN, keep } from "./utils/format";
 import { Select } from "./components/Select";
 import Market from "./market/Market";
-import { API } from "./market/api";
+import { getJson } from "./market/api";
 import { carName } from "./market/format";
 import { BrandMark, CardSkeleton, DealPill, FUEL_LABELS, ListingCard, ThemeToggle, isPlainClick } from "./components/ui";
 import ListingView from "./ListingView";
@@ -60,6 +60,19 @@ const DECK = 6; // cars in the home page's deck; the next four sit below it
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const fmtUpdated = (iso) =>
   new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+// GET a path once, the first time it's needed. Moving to another view doesn't cancel it.
+function useOnce(path, need, onData, onError) {
+  const [on, setOn] = useState(need);
+  if (need && !on) setOn(true);
+  useEffect(() => {
+    if (!on) return undefined;
+    const ctl = new AbortController();
+    getJson(path, ctl.signal).then(onData).catch((e) => e.name !== "AbortError" && onError(e));
+    return () => ctl.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on]);
+}
 
 // History entries the site pushed carry this state, so the entry before them is a page of the site too.
 const IN_APP = { inApp: true };
@@ -122,7 +135,7 @@ export default function CarIntelDashboard() {
   const [listing, setListing] = useState({ id: null, deal: null, comps: [], loading: true }); // the open listing
   const [stats, setStats] = useState({});
   const [apiError, setApiError] = useState(false);
-  const [modelCard, setModelCard] = useState(null); // the model's test errors and today's grade counts
+  const [modelCard, setModelCard] = useState(); // the model's test errors and today's grade counts; null when they failed to load
   const [hl, setHl] = useState(""); // the grade hovered in How prices are graded
 
   const [est, setEstAll] = useState(initial.view === "estimator" ? initial.est : EMPTY_EST);
@@ -131,34 +144,15 @@ export default function CarIntelDashboard() {
   const [estLoading, setEstLoading] = useState(false);
   const [estError, setEstError] = useState(null);
 
-  const load = async (key, url, setter) => {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`${res.status}`);
-      setter(await res.json());
-    } catch (e) {
-      console.error(`Failed to load ${key}:`, e);
-      setApiError(true);
-    }
+  const loadFailed = (e) => {
+    console.error("Failed to load from the API:", e);
+    setApiError(true);
   };
-  useEffect(() => {
-    // The top 100 deals: the home page's best deals come from these.
-    fetch(`${API}/deals?limit=100`)
-      .then((r) => (r.ok ? r.json() : []))
-      .then((rows) => setPreview(clean(rows)))
-      .catch(() => {});
-    load("stats", `${API}/stats`, setStats);
-    fetch(`${API}/model-card`).then((r) => (r.ok ? r.json() : null)).then(setModelCard).catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // The dropdowns' options feed every view but the Market pages, which load their own data: fetch them once the first other view opens.
-  const [needFacets, setNeedFacets] = useState(view !== "market");
-  if (!needFacets && view !== "market") setNeedFacets(true);
-  useEffect(() => {
-    if (needFacets) load("facets", `${API}/facets`, setFacets);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needFacets]);
+  // public/theme-init.js preloads these same requests for the page being opened: keep the two in step.
+  useOnce("/deals?limit=100", view === "home", (rows) => setPreview(clean(rows)), () => {}); // the home page's best deals come from these
+  useOnce("/model-card", view === "home", setModelCard, () => setModelCard(null));
+  useOnce("/stats", true, setStats, loadFailed); // the footer shows on every page
+  useOnce("/facets", view !== "market" && view !== "listing", setFacets, loadFailed); // the dropdowns' options
 
   // Entering the listings, or pressing Show, applies the filters being edited.
   useEffect(() => {
@@ -172,10 +166,9 @@ export default function CarIntelDashboard() {
   useEffect(() => {
     if (view !== "results") return undefined;
     const ctl = new AbortController();
-    const get = (url) => fetch(url, { signal: ctl.signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${r.status}`))));
     const query = [apiQuery(applied), sortQ].filter(Boolean).join("&");
     setResults((r) => ({ ...r, state: "loading" }));
-    Promise.all([get(`${API}/deals?${query}&limit=${PAGE}`), get(`${API}/deals/count?${apiQuery(applied)}`)])
+    Promise.all([getJson(`/deals?${query}&limit=${PAGE}`, ctl.signal), getJson(`/deals/count?${apiQuery(applied)}`, ctl.signal)])
       .then(([rows, c]) => setResults({ rows: clean(rows), fetched: rows.length, total: c.count, mpg: c.mpg ?? 0, query, state: "ok" }))
       .catch((e) => e.name !== "AbortError" && setResults((r) => ({ ...r, rows: [], fetched: 0, total: 0, state: "error" })));
     return () => ctl.abort();
@@ -186,8 +179,7 @@ export default function CarIntelDashboard() {
     if (moreLoading) return;
     const { query, fetched } = results;
     setMoreLoading(true);
-    fetch(`${API}/deals?${query}&limit=${PAGE}&offset=${fetched}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${r.status}`))))
+    getJson(`/deals?${query}&limit=${PAGE}&offset=${fetched}`)
       .then((rows) => setResults((r) => {
         if (r.query !== query || r.fetched !== fetched) return r;
         const have = new Set(r.rows.map((d) => d.listing_id));
@@ -205,10 +197,9 @@ export default function CarIntelDashboard() {
     if (view !== "results" && view !== "home") return undefined;
     const ctl = new AbortController();
     const t = setTimeout(() => {
-      fetch(`${API}/deals/count?${pendingQuery}`, { signal: ctl.signal })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => setCount(d ? d.count : null))
-        .catch(() => {});
+      getJson(`/deals/count?${pendingQuery}`, ctl.signal)
+        .then((d) => setCount(d.count))
+        .catch((e) => e.name !== "AbortError" && setCount(null));
     }, 250);
     return () => { clearTimeout(t); ctl.abort(); };
   }, [view, pendingQuery]);
@@ -217,18 +208,17 @@ export default function CarIntelDashboard() {
   // listing (ids start with the VIN). A car opened from a card shows at once; the similar cars follow.
   useEffect(() => {
     if (view !== "listing") return undefined;
-    let live = true;
+    const ctl = new AbortController();
     setListing((l) => (l.id === listingId ? l : { id: listingId, deal: null, comps: [], loading: true }));
-    fetch(`${API}/listing?id=${encodeURIComponent(listingId)}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`${r.status}`))))
-      .then((d) => live && setListing({ id: listingId, deal: d.deal ? clean([d.deal])[0] : null, comps: clean(d.comps || []), loading: false }))
+    getJson(`/listing?id=${encodeURIComponent(listingId)}`, ctl.signal)
+      .then((d) => setListing({ id: listingId, deal: d.deal ? clean([d.deal])[0] : null, comps: clean(d.comps || []), photos: d.photos, specs: d.specs, loading: false }))
       .catch((e) => {
-        if (!live) return;
+        if (e.name === "AbortError") return;
         console.error("Failed to load the listing:", e);
         setApiError(true);
         setListing((l) => ({ ...l, loading: false, failed: true }));
       });
-    return () => { live = false; };
+    return () => ctl.abort();
   }, [view, listingId]);
   const shown = listing.id === listingId ? listing : { deal: null, comps: [], loading: true };
   const openDeal = view === "listing" ? shown.deal || preview.find((d) => d.listing_id === listingId) || null : null;
@@ -246,8 +236,8 @@ export default function CarIntelDashboard() {
   const bodyCounts = facets.bodies; // [body type, listings], most common first
 
   // The API already leaves out stale ads (unseen for 3 weeks, or on sale 6+ months).
-  // Home page: only cars with a photo; the full listings page still shows all.
-  const topDeals = useMemo(() => preview.filter((d) => d.deal_score != null && d.photo_url).sort((a, b) => b.deal_score - a.deal_score), [preview]);
+  // Home page: only cars with a photo, and not a lone one, which is often a dealer's placeholder; the full listings page still shows all.
+  const topDeals = useMemo(() => preview.filter((d) => d.deal_score != null && d.photo_url && d.photo_count !== 1).sort((a, b) => b.deal_score - a.deal_score), [preview]);
 
   const hasMpg = results.mpg >= 20;
 
@@ -285,6 +275,15 @@ export default function CarIntelDashboard() {
       window.history.replaceState(window.history.state, "", url);
     }
   }, [view, listingId, marketPath, applied, sortKey, sortDir, est]);
+
+  // A new page takes keyboard focus to its content, Back included; the first load keeps the browser's own start.
+  const page = view === "listing" ? listingId : view === "market" ? marketPath : view;
+  const focusedPage = useRef(page);
+  useEffect(() => {
+    if (focusedPage.current === page) return;
+    focusedPage.current = page;
+    document.getElementById("main")?.focus({ preventScroll: true });
+  }, [page]);
 
   useEffect(() => {
     if (view === "market") return; // the Market pages name themselves
@@ -324,8 +323,8 @@ export default function CarIntelDashboard() {
     },
   });
 
-  const runEstimate = async () => {
-    if (!est.make || !est.model || !est.year || !est.mileage) {
+  const runEstimate = async (car = est) => {
+    if (!car.make || !car.model || !car.year || !car.mileage) {
       setEstError("Choose a make and model, and enter the year and mileage.");
       return;
     }
@@ -333,14 +332,14 @@ export default function CarIntelDashboard() {
     setEstError(null);
     setEstResult(null);
     try {
-      const params = new URLSearchParams({ make: est.make, model: est.model, year: est.year, mileage: est.mileage, ...(est.trim && { trim: est.trim }) });
-      const res = await fetch(`${API}/predict?${params}`);
-      const data = await res.json().catch(() => ({}));
-      // The API's 400 messages are written for people ("year must be between …").
-      if (!res.ok || data.error) throw new Error(res.status === 400 && data.error ? data.error : "The estimate isn't available right now. Try again in a minute.");
-      setEstResult({ ...data, used: est }); // the inputs this result is for
+      const params = new URLSearchParams({ make: car.make, model: car.model, year: car.year, mileage: car.mileage, ...(car.trim && { trim: car.trim }) });
+      const data = await getJson(`/predict?${params}`);
+      if (!data || data.error) throw new Error("no estimate");
+      setEstResult({ ...data, used: car }); // the inputs this result is for
     } catch (e) {
-      setEstError(e instanceof TypeError ? "Couldn't reach the server. Check your connection and try again." : e.message);
+      // The API's 400 messages are written for people ("year must be between …").
+      setEstError(e instanceof TypeError ? "Couldn't reach the server. Check your connection and try again."
+        : e.status === 400 && e.message !== "400" ? e.message : "The estimate isn't available right now. Try again in a minute.");
     } finally {
       setEstLoading(false);
     }
@@ -405,7 +404,6 @@ export default function CarIntelDashboard() {
     </>
   );
 
-  const wrap = view === "results" ? "wrap wide" : "wrap";
   const header = (
     <>
       {apiError && (
@@ -417,7 +415,7 @@ export default function CarIntelDashboard() {
         Skip to content
       </a>
       <header className="site-header">
-        <div className={wrap}>
+        <div className="wrap">
           <NavLink to="home" view={view} onNavigate={setView} className="brand">
             <BrandMark />
             <span className="brand-name">Car Intel</span>
@@ -436,9 +434,13 @@ export default function CarIntelDashboard() {
 
   const footer = (
     <footer className="site-footer">
-      <div className={wrap}>
-        <span>Grades compare each asking price with a <a {...pathLink("/market/method")}>market-value model</a> trained on recent listings in the western US.</span>
-        <span>{stats.last_updated ? `Listings updated ${fmtUpdated(stats.last_updated)}` : ""}</span>
+      <div className="wrap">
+        <p>Listings come from the MarketCheck API, updated daily. Grades compare each asking price with a <a {...pathLink("/market/method")}>market-value model</a> trained on recent listings in the western US.</p>
+        <p>
+          {stats.last_updated && <span>Listings updated {fmtUpdated(stats.last_updated)}</span>}
+          <span>Built by Daniel Park</span>
+          <a href="https://github.com/dpark2380/car-price-predictor" target="_blank" rel="noopener noreferrer">Code on GitHub<span className="sr-only"> (opens in a new tab)</span></a>
+        </p>
       </div>
     </footer>
   );
@@ -462,6 +464,7 @@ export default function CarIntelDashboard() {
   if (view === "home") {
     const medianErr = modelCard?.card?.test?.median_ape;
     const grades = modelCard?.live?.grades;
+    const hold = (text) => <b className="num" style={{ visibility: "hidden" }}>{text}</b>; // keeps a number's place until it loads
     const rest = topDeals.slice(DECK, DECK + 4);
     const allDeals = (
       <NavLink to="results" view={view} className="more" onNavigate={() => showListings()}>See all deals</NavLink>
@@ -474,8 +477,8 @@ export default function CarIntelDashboard() {
             <div>
               <h1 id="search-title" className="settle">Used cars, graded on price.</h1>
               <p className="lead settle" style={{ "--i": 1 }}>
-                Search {total ? <b className="num">{fmtN(total)}</b> : ""} listings across the western US. Each asking price is compared with what similar cars list for
-                {medianErr != null ? <>; our estimates are typically within <b className="num">{medianErr.toFixed(1)}%</b>.</> : "."}{" "}
+                Search {total ? <b className="num">{fmtN(total)}</b> : apiError ? "" : hold("00,000")} listings across the western US. Each asking price is compared with what similar cars list for
+                {medianErr != null || modelCard === undefined ? <>; our estimates are typically within {medianErr != null ? <b className="num">{medianErr.toFixed(1)}%</b> : hold("0.0%")}.</> : "."}{" "}
                 <a {...pathLink("/market/method")}>How the model works</a>
               </p>
               <div className="search-panel settle" style={{ "--i": 2 }}>
@@ -490,10 +493,10 @@ export default function CarIntelDashboard() {
             </div>
             <div className="deck-zone settle" style={{ "--i": 2 }}>
               <div className="deck-head">
-                <h2 id="best-title">Priced furthest below market</h2>
+                <h2 id="best-title">Great deals right now</h2>
                 {allDeals}
               </div>
-              <Deck deals={topDeals.slice(0, DECK)} onOpen={openListing} label="Priced furthest below market" />
+              <Deck deals={topDeals.slice(0, DECK)} onOpen={openListing} label="Great deals right now" />
             </div>
           </section>
 
@@ -541,7 +544,7 @@ export default function CarIntelDashboard() {
                 <div className="dist" aria-hidden="true">
                   {GRADE_MEANINGS.map(([, k]) => <i key={k} data-k={k} className={hl === k ? "on" : undefined} style={{ flexGrow: grades[k] || 0 }} />)}
                 </div>
-                <p className="dist-note">Grades across {fmtN(modelCard.live.cars_listed)} listings in today's market data</p>
+                <p className="dist-note">Grades across {fmtN(modelCard.live.cars_listed)} cars we hold, including some not seen lately</p>
               </>}
               <ul className="glist">
                 {GRADE_MEANINGS.map(([score, k, text]) => (
@@ -566,10 +569,10 @@ export default function CarIntelDashboard() {
       <>
         {header}
         {view === "listing" ? (
-          <ListingView deal={openDeal} listingId={listingId} loadingDeals={shown.loading} failed={shown.failed} comps={shown.comps} onBrowse={() => setView("results")} pathLink={pathLink} cardProps={cardProps} />
+          <ListingView deal={openDeal} listingId={listingId} loadingDeals={shown.loading} failed={shown.failed} comps={shown.comps} photos={shown.photos || []} specs={shown.specs || []} onBrowse={() => setView("results")} pathLink={pathLink} cardProps={cardProps} />
         ) : (
           <PriceCheck est={est} setEst={setEst} estResult={estResult} setEstResult={setEstResult} estLoading={estLoading} estError={estError} runEstimate={runEstimate}
-            makeOptions={makeOptions} modelOptions={estModelOptions} trimOptions={estTrimOptions} label={label} showListings={showListings} />
+            makeOptions={makeOptions} modelOptions={estModelOptions} trimOptions={estTrimOptions} label={label} showListings={showListings} pathLink={pathLink} />
         )}
         {footer}
       </>
@@ -584,7 +587,7 @@ export default function CarIntelDashboard() {
   return (
     <>
       {header}
-      <main className={wrap} id="main" tabIndex={-1}>
+      <main className="wrap" id="main" tabIndex={-1}>
         <section className="search-panel" aria-label="Filters" style={{ marginTop: 28 }}>
           <div className="search-grid">{primaryRow(() => setCommit((c) => c + 1))}</div>
           <div className="filter-row">
@@ -661,7 +664,7 @@ export default function CarIntelDashboard() {
           <div className="results-bar">
             <h1 id="results-title" className="page-title">
               Used cars{" "}
-              <span className="num" role="status">{results.state === "loading" ? "Loading…" : results.state === "error" ? "" : `${fmtN(results.total)} results`}</span>
+              <span className="num" role="status">{results.state === "loading" ? "Loading…" : results.state === "error" ? "" : `${fmtN(results.total)} ${results.total === 1 ? "result" : "results"}`}</span>
             </h1>
             <div className="results-tools">
               <Select label="Sort by" hideLabel value={sortKey} onChange={(v) => { setSortKey(v); setSortDir(SORTS[v].start); }}>

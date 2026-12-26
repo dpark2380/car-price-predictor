@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { marketPath, seg, useApi } from "./api";
 import { Bars, GradeMix, Histogram, MonthlyMedians, Scatter, Table, TableDisclosure, YearRange } from "./charts";
 import { GRADES, carName, mon, num, plural, usd } from "./format";
-import { Crumbs, ErrorBox, Fig, KeyFacts, Link, Skeleton } from "./parts";
+import { Crumbs, ErrorBox, Fig, KeyFacts, Link, Skeleton, SourceNote } from "./parts";
 
 // Distribution charts need enough cars to mean something; below this only the figures are shown.
 export const MIN_CARS = 30;
@@ -57,72 +57,32 @@ function ModelPage({ d }) {
       <section className="panel section first" aria-label="Summary">
         <KeyFacts
           items={[
-            { k: "Active listings", v: num(s.n) },
+            { k: "Cars we hold", v: num(s.n) },
             { k: "Median asking price", v: usd(s.price_p50), s: s.n > 1 ? `${usd(s.price_p25)} to ${usd(s.price_p75)}` : null },
             { k: "Median mileage", v: s.median_miles != null ? `${num(s.median_miles)} mi` : "—" },
             { k: "Median days on market", v: s.dom_p50 != null ? num(s.dom_p50) : "—", s: s.dom_p25 != null && s.n > 1 ? `${num(s.dom_p25)} to ${num(s.dom_p75)}` : null },
           ]}
         />
       </section>
-
-      {(by_drivetrain.length >= 2 || by_color.length >= 2) && (
-        <section className="section">
-          <Fig as="h2" title="What splits the price" src="own DB">
-            {by_drivetrain.length >= 2 && (
-              <>
-                <h3 className="gapped">Drivetrain</h3>
-                <Bars
-                  label={`Median asking price by drivetrain: ${by_drivetrain.map((r) => `${r.drivetrain} ${usd(r.median_price)} from ${num(r.n)} cars`).join(", ")}.`}
-                  rows={by_drivetrain.map((r) => ({ k: r.drivetrain, frac: r.median_price / topDrive, v: usd(r.median_price), small: `${num(r.n)} cars` }))}
-                />
-                <TableDisclosure head={[{ text: "Drivetrain" }, { text: "Cars" }, { text: "Median price" }]} rows={by_drivetrain.map((r) => ({ cells: [r.drivetrain, num(r.n), usd(r.median_price)] }))} />
-                <p className="note">Drivetrains with fewer than 15 cars are left out.</p>
-              </>
-            )}
-            {by_color.length >= 2 && (
-              <>
-                <h3 className="gapped">Colour</h3>
-                <div className="mix" role="img" aria-label={`Colour share: ${by_color.map((c) => `${c.color} ${Math.round(c.share * 100)}%`).join(", ")}.`}>
-                  {by_color.map((c) => <span key={c.color} style={{ flex: c.n, background: `var(--c-${c.color})`, boxShadow: "inset 0 0 0 1px var(--rule)" }} />)}
-                </div>
-                <ul className="legend">
-                  {by_color.map((c) => <li key={c.color}><i style={{ background: `var(--c-${c.color})`, boxShadow: "inset 0 0 0 1px var(--control)" }} />{c.color.charAt(0).toUpperCase() + c.color.slice(1)} <b className="num">{Math.round(c.share * 100)}%</b></li>)}
-                </ul>
-              </>
-            )}
-          </Fig>
-        </section>
-      )}
-
-      {certified && (
-        <section className="section">
-          <Fig as="h2" title="Certified against not certified" src="own DB">
-            <Table
-              className="compact"
-              head={[{ text: "Group" }, { text: "Cars" }, { text: "Median price" }]}
-              rows={[["Certified", certified.certified], ["Not certified", certified.other]].map(([k, g]) => ({ cells: [k, num(g.n), usd(g.median_price)] }))}
-            />
-          </Fig>
-        </section>
-      )}
+      <SourceNote counts />
 
       {!thin && pts.length > 0 && (
         <section className="section">
           <div className="two">
-            <Fig as="h2" title="Price vs mileage" src={`own DB, ${pts.length < d.points_total ? `${num(pts.length)} of ${num(d.points_total)}` : num(pts.length)}`}>
+            <Fig as="h2" title="Price vs mileage" src={`${pts.length < d.points_total ? `${num(pts.length)} of ${num(d.points_total)}` : num(pts.length)} cars`}>
               <Figure
                 chart={<Scatter points={pts} label={`Scatter plot of asking price against mileage for ${num(pts.length)} ${plural(name)}.`} />}
                 head={[{ text: "Model year" }, { text: "Miles" }, { text: "Asking price" }]}
                 rows={pts.map((p) => ({ cells: [p[0], num(p[1]), usd(p[2])] }))}
               />
             </Fig>
-            <Fig as="h2" title="Price by model year" src="own DB">
-              <ul className="legend top"><li><i className="medk" />Median</li><li><i className="iqrk v" />Middle half</li><li><i className="bark" />Cars listed</li></ul>
+            <Fig as="h2" title="Price by model year">
+              <ul className="legend top"><li><i className="medk" />Median</li><li><i className="iqrk v" />Middle half</li><li><i className="bark" />Cars</li></ul>
               <Figure
                 chart={
                   <YearRange
                     years={chartYears.length >= 3 ? chartYears : d.by_year}
-                    label={`Median and middle half of ${model} asking price by model year ${(chartYears.length >= 3 ? chartYears : d.by_year)[0].year} to ${d.by_year[d.by_year.length - 1].year}, with cars listed per year beneath. ${maxYear.year} has the most at ${maxYear.n}.`}
+                    label={`Median and middle half of ${model} asking price by model year ${(chartYears.length >= 3 ? chartYears : d.by_year)[0].year} to ${d.by_year[d.by_year.length - 1].year}, with cars per year beneath. ${maxYear.year} has the most at ${maxYear.n}.`}
                   />
                 }
                 head={[{ text: "Model year" }, { text: "Cars" }, { text: "Low" }, { text: "Median" }, { text: "High" }]}
@@ -135,7 +95,7 @@ function ModelPage({ d }) {
 
       {thin && (
         <section className="section">
-          <Fig as="h2" title="Price by model year" src="own DB">
+          <Fig as="h2" title="Price by model year">
             <Table
               className="compact"
               head={[{ text: "Model year" }, { text: "Cars" }, { text: "Low" }, { text: "Median" }, { text: "High" }]}
@@ -146,9 +106,16 @@ function ModelPage({ d }) {
       )}
 
       <section className="section">
+        <Fig as="h2" title="Grades">
+          <GradeMix grades={d.grades} label="Grades" />
+          <TableDisclosure head={[{ text: "Grade" }, { text: "Cars" }]} rows={GRADES.map((g) => ({ cells: [g.label, num(d.grades[g.key] || 0)] }))} />
+        </Fig>
+      </section>
+
+      <section className="section">
         <div className={thin ? "stack" : "two"}>
           {!thin && (
-            <Fig as="h2" title="Asking price" src="own DB">
+            <Fig as="h2" title="Asking price">
               <Figure
                 chart={<Histogram bins={d.histogram} p25={s.price_p25} median={s.price_p50} p75={s.price_p75} label={`Histogram of ${model} asking prices in $5,000 bands, peaking at ${num(topBin.n)} cars between ${usd(topBin.lo)} and ${usd(topBin.lo + 5000)}. Median ${usd(s.price_p50)}, middle half ${usd(s.price_p25)} to ${usd(s.price_p75)}.`} />}
                 head={[{ text: "Asking price" }, { text: "Cars" }]}
@@ -156,7 +123,7 @@ function ModelPage({ d }) {
               />
             </Fig>
           )}
-          <Fig as="h2" title="Days on market" src="own DB">
+          <Fig as="h2" title="Days on market">
             {thin ? (
               <Table className="compact" head={[{ text: "Days" }, { text: "Cars" }]} rows={d.dom_bands.map((b) => ({ cells: [bandLabel(b.band), num(b.n)] }))} />
             ) : (
@@ -178,16 +145,9 @@ function ModelPage({ d }) {
         </div>
       </section>
 
-      <section className="section">
-        <Fig as="h2" title="Grades" src="own DB">
-          <GradeMix grades={d.grades} label="Grades" />
-          <TableDisclosure head={[{ text: "Grade" }, { text: "Cars" }]} rows={GRADES.map((g) => ({ cells: [g.label, num(d.grades[g.key] || 0)] }))} />
-        </Fig>
-      </section>
-
       {!thin && drawnMonths.length >= 2 && (
         <section className="section">
-          <Fig as="h2" title="Median price by month first seen" src="own DB">
+          <Fig as="h2" title="Median price by month first seen">
             <ul className="legend top"><li><i className="medk a" />Median</li><li><i className="iqrk v" />Middle half</li><li><i className="medk thin" />Under {FULL_MONTH} cars</li></ul>
             <Figure
               chart={<MonthlyMedians rows={d.monthly} minN={FULL_MONTH} big label={`Median ${model} asking price by month first seen, ${mon(drawnMonths[0])} to ${mon(drawnMonths[drawnMonths.length - 1])}: ${drawnMonths.map((m) => `${mon(m)} ${usd(m.p50)} from ${m.n} cars`).join("; ")}.`} />}
@@ -195,6 +155,45 @@ function ModelPage({ d }) {
               rows={d.monthly.map((m) => ({ cells: [mon(m), num(m.n), usd(m.p25), usd(m.p50), usd(m.p75)] }))}
             />
             {fullMonths < 4 && <p className="note">We have {NUMBERS[fullMonths]} {fullMonths === 1 ? "month" : "months"} at full volume so far, so this is not yet a trend.</p>}
+          </Fig>
+        </section>
+      )}
+
+      {(by_drivetrain.length >= 2 || by_color.length >= 2) && (
+        <section className="section">
+          <div className={by_drivetrain.length >= 2 && by_color.length >= 2 ? "two" : "stack"}>
+            {by_drivetrain.length >= 2 && (
+              <Fig as="h2" title="Price by drivetrain">
+                <Bars
+                  label={`Median asking price by drivetrain: ${by_drivetrain.map((r) => `${r.drivetrain} ${usd(r.median_price)} from ${num(r.n)} cars`).join(", ")}.`}
+                  rows={by_drivetrain.map((r) => ({ k: r.drivetrain, frac: r.median_price / topDrive, v: usd(r.median_price), small: `${num(r.n)} cars` }))}
+                />
+                <TableDisclosure head={[{ text: "Drivetrain" }, { text: "Cars" }, { text: "Median price" }]} rows={by_drivetrain.map((r) => ({ cells: [r.drivetrain, num(r.n), usd(r.median_price)] }))} />
+                <p className="note">Drivetrains with fewer than 15 cars are left out.</p>
+              </Fig>
+            )}
+            {by_color.length >= 2 && (
+              <Fig as="h2" title="Colours listed">
+                <div className="mix colours" role="img" aria-label={`Colour share: ${by_color.map((c) => `${c.color} ${Math.round(c.share * 100)}%`).join(", ")}.`}>
+                  {by_color.map((c) => <span key={c.color} style={{ flex: c.n, background: `var(--c-${c.color})` }} />)}
+                </div>
+                <ul className="legend colours">
+                  {by_color.map((c) => <li key={c.color}><i style={{ background: `var(--c-${c.color})` }} />{c.color.charAt(0).toUpperCase() + c.color.slice(1)} <b className="num">{Math.round(c.share * 100)}%</b></li>)}
+                </ul>
+              </Fig>
+            )}
+          </div>
+        </section>
+      )}
+
+      {certified && (
+        <section className="section">
+          <Fig as="h2" title="Certified against not certified">
+            <Table
+              className="compact"
+              head={[{ text: "Group" }, { text: "Cars" }, { text: "Median price" }]}
+              rows={[["Certified", certified.certified], ["Not certified", certified.other]].map(([k, g]) => ({ cells: [k, num(g.n), usd(g.median_price)] }))}
+            />
           </Fig>
         </section>
       )}

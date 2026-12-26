@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { fmt$, fmtN, normalizeBodyType } from "./utils/format";
-import { API, marketPath as marketUrl } from "./market/api";
+import { API, getJson, marketPath as marketUrl } from "./market/api";
+import { AskingPrices, hasAskingPrices } from "./market/AskingPrices";
 import { carName, plural } from "./market/format";
 import { dealTier } from "./utils/scoreColor";
 import { PATHS } from "./urls";
@@ -10,26 +11,10 @@ import { Certified, DealPill, Gallery, ListingCard, NOT_RATED_WHY, PriceBar, STA
 const colourName = (s) => s.replace(/\*+$/, "").toLowerCase().replace(/(^|[\s/-])([a-z]+)/g, (m, sep, w, i) => sep + (i && /^(of|and|the|de|on|with|in)$/.test(w) ? w : w[0].toUpperCase() + w.slice(1)));
 
 // One listing: deal is null while it loads, or when the listing is gone. comps: up to 4 similar cars, nearest mileage first.
-export default function ListingView({ deal, listingId, loadingDeals, failed, comps, onBrowse, pathLink, cardProps }) {
-  const [specs, setSpecs] = useState([]);
-  const [photos, setPhotos] = useState([]);
+// photos and specs come with it; specs stay empty until the pipeline has fetched them.
+export default function ListingView({ deal, listingId, loadingDeals, failed, comps, photos, specs, onBrowse, pathLink, cardProps }) {
   const [options, setOptions] = useState(null);
-
-  // Spec sheet and photo gallery for the open listing. Specs stay empty until the pipeline has fetched them.
-  useEffect(() => {
-    setSpecs([]);
-    setPhotos([]);
-    if (!listingId) return;
-    let live = true;
-    const load = (path, set) =>
-      fetch(`${API}/${path}?id=${encodeURIComponent(listingId)}`)
-        .then((r) => (r.ok ? r.json() : []))
-        .then((v) => live && set(v))
-        .catch(() => {});
-    load("specs", setSpecs);
-    load("photos", setPhotos);
-    return () => { live = false; };
-  }, [listingId]);
+  const [car, setCar] = useState(); // the car's page data, for the asking-price plot; null when it failed to load
 
   // Factory options come from a paid lookup the API makes once per car, and only when it can: nothing shows until then.
   // Price history is no longer fetched here: the car page loads it on request.
@@ -46,6 +31,15 @@ export default function ListingView({ deal, listingId, loadingDeals, failed, com
     load("options", setOptions);
     return () => { live = false; };
   }, [openVin]);
+
+  const rated = deal?.deal_score != null;
+  useEffect(() => {
+    setCar(undefined);
+    if (!openVin || !rated) return undefined;
+    const ctl = new AbortController();
+    getJson(`/car/${encodeURIComponent(openVin)}`, ctl.signal).then(setCar).catch((e) => e.name !== "AbortError" && setCar(null));
+    return () => ctl.abort();
+  }, [openVin, rated]);
 
   const goBack = (e) => {
     e.preventDefault();
@@ -69,13 +63,12 @@ export default function ListingView({ deal, listingId, loadingDeals, failed, com
     );
   }
   const name = `${deal.year} ${carName(deal.make, deal.model)}`;
-  const vm = vsMarket(deal.savings);
+  const vm = vsMarket(deal.savings, deal.deal_score);
   const onSale = daysOnSale(deal);
   const atDealer = deal.dos_active != null && Math.abs(onSale - deal.dos_active) >= 7 ? deal.dos_active : null; // shown only when it differs clearly
   const color = deal.exterior_color || deal.base_ext_color;
   const dealerKind = { franchise: "Franchise dealer", independent: "Independent dealer" }[deal.dealer_type];
   const dealerLine = [dealerKind, deal.stock_no && `Stock ${deal.stock_no}`].filter(Boolean).join(" · ");
-  const rated = deal.deal_score != null;
   // "4WD · 5.0L 8-cyl · Gas · 2 doors" from whichever parts the listing has; seats only on SUVs and vans.
   const engine = [deal.engine_size && `${Number(deal.engine_size).toFixed(1)}L`, deal.cylinders && `${deal.cylinders}-cyl`].filter(Boolean).join(" ");
   const facts = [deal.drivetrain, engine, FUEL_LABELS[deal.fuel], deal.doors && `${deal.doors} doors`,
@@ -87,6 +80,8 @@ export default function ListingView({ deal, listingId, loadingDeals, failed, com
       ? specs.map((g) => (g.group !== "Dimensions & Weights" ? g : { ...g, rows: g.rows.some(([l]) => l === "Length") ? g.rows.map((r) => (r[0] === "Length" ? lengthRow : r)) : [lengthRow, ...g.rows] }))
       : [...specs, { group: "Dimensions & Weights", rows: [lengthRow] }];
   const k = deal.comparables;
+  // While it loads, a car with enough others to plot keeps the plot's place.
+  const plot = car ? hasAskingPrices(car) : car === undefined && rated && openVin && k >= 5;
   const carTitle = `${deal.year} ${carName(deal.make, deal.model)}`;
   const err = deal.typical_error_pct;
   const mi = comps.map((d) => d.mileage).sort((a, b) => a - b);
@@ -149,7 +144,8 @@ export default function ListingView({ deal, listingId, loadingDeals, failed, com
 
       <section className="section" aria-labelledby="why-title">
         <div className="section-head"><h2 id="why-title">{rated ? "Why this estimate" : "Why there's no rating"}</h2></div>
-        <div className="panel why">
+        <div className={plot ? "panel why with-plot" : "panel why"}>
+          <div>
           {rated ? (
             <p>
               Estimated at {fmt$(deal.predicted_price)}.
@@ -167,6 +163,12 @@ export default function ListingView({ deal, listingId, loadingDeals, failed, com
               Based on {fmtN(k)} other {k === 1 ? carTitle : plural(carTitle)} at other dealers, which typically {k === 1 ? "lists" : "list"} for {fmt$(deal.cohort_median_price)}.
               {k <= 2 && " That's very few, so treat the rating as rough."}
             </p>
+          )}
+          </div>
+          {plot && (
+            <div className="market plot">
+              {car && <><h3>Asking prices of {plural(carTitle)}</h3><AskingPrices car={car} /></>}
+            </div>
           )}
         </div>
         {comps.length > 0 && (

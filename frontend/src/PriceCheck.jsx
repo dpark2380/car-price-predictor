@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { Select } from "./components/Select";
-import { API } from "./market/api";
+import { getJson } from "./market/api";
 import { fmt$, fmtN, keep } from "./utils/format";
 import { carName } from "./market/format";
 
+const EXAMPLE = { make: "toyota", model: "camry", trim: "", year: "2020", mileage: "60000" };
+
 // The price check form and its estimate. est holds the form's inputs; setEst merges a change into them.
-export default function PriceCheck({ est, setEst, estResult, setEstResult, estLoading, estError, runEstimate, makeOptions, modelOptions, trimOptions, label, showListings }) {
+export default function PriceCheck({ est, setEst, estResult, setEstResult, estLoading, estError, runEstimate, makeOptions, modelOptions, trimOptions, label, showListings, pathLink }) {
   const maxYearInput = new Date().getFullYear() + 1;
   const u = estResult?.used || {};
   const stale = estResult && (u.year !== est.year || u.mileage !== est.mileage || u.trim !== est.trim);
@@ -16,9 +18,8 @@ export default function PriceCheck({ est, setEst, estResult, setEstResult, estLo
     setMatches(0);
     if (!matchQuery) return undefined;
     const ctl = new AbortController();
-    fetch(`${API}/deals/count?${matchQuery}`, { signal: ctl.signal })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setMatches(d.count))
+    getJson(`/deals/count?${matchQuery}`, ctl.signal)
+      .then((d) => setMatches(d.count))
       .catch(() => {});
     return () => ctl.abort();
   }, [matchQuery]);
@@ -57,6 +58,9 @@ export default function PriceCheck({ est, setEst, estResult, setEstResult, estLo
             <button className="btn" type="submit" disabled={estLoading}>
               {estLoading ? "Checking…" : "Check price"}
             </button>
+            <button className="btn-link" type="button" disabled={estLoading} onClick={() => { setEst(EXAMPLE); runEstimate(EXAMPLE); }}>
+              Try an example: 2020 Toyota Camry, 60,000 miles
+            </button>
           </form>
         </section>
 
@@ -64,7 +68,7 @@ export default function PriceCheck({ est, setEst, estResult, setEstResult, estLo
           {estResult ? (
             <>
             {stale && <p className="note" style={{ margin: "0 0 10px" }}>Press Check price to update.</p>}
-            <div style={stale ? { opacity: 0.5 } : undefined}>
+            <div className={stale ? "stale" : undefined}>
               <h2 id="pc-result-title" className="label">
                 Typical asking price for a {carTitle}{u.trim ? ` ${u.trim}` : ""} with {fmtN(Number(u.mileage))} miles
               </h2>
@@ -81,6 +85,13 @@ export default function PriceCheck({ est, setEst, estResult, setEstResult, estLo
                   </div>
                   <p className="note">About half of similar cars are listed within this range.</p>
                 </div>
+              )}
+              {estResult.comparables > 0 && (
+                <p className="note">
+                  Based on {fmtN(estResult.comparables)} similar {estResult.comparables === 1 ? "car" : "cars"}.
+                  {estResult.typical_error_pct != null && ` For cars like this the estimate is usually within ${estResult.typical_error_pct.toFixed(1)}%.`}{" "}
+                  <a {...pathLink("/market/method")}>How accurate is this?</a>
+                </p>
               )}
               <p className="note">
                 {estResult.comparables != null && estResult.comparables < 3 ? "We've seen very few of this car recently, so treat this as a rough guide. " : ""}
@@ -102,7 +113,7 @@ export default function PriceCheck({ est, setEst, estResult, setEstResult, estLo
               <h2 id="pc-result-title" className="label">Your estimate</h2>
               <p className="note" style={{ marginTop: 8 }}>
                 {estLoading ? "Checking the price…" : <>
-                Enter a car to see what similar ones are listed for and the range most of them fall in. Use it to judge an ad, or to price your own car.
+                Enter a car to see what similar ones are listed for and the range about half of them fall in. Use it to judge an ad, or to price your own car.
               </>}
               </p>
             </>

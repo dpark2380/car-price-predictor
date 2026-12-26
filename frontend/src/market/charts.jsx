@@ -122,10 +122,11 @@ export function StepChart({ points, endT, estimate, errPct, label }) {
             {estimate != null && errPct != null && <rect className="band" x={f.x0} width={f.x1 - f.x0} y={y(bandHi)} height={y(bandLo) - y(bandHi)} />}
             <YAxis f={f} y={y} ticks={ticks} fmt={usd} />
             <XAxis f={f} x={x} ticks={tt.ticks} fmt={tt.fmt} />
+            {/* The label sits on the side of the estimate the price line does not end on. */}
             {estimate != null && (
               <>
                 <line className="est" x1={f.x0} x2={f.x1} y1={y(estimate)} y2={y(estimate)} />
-                <text className="acc" x={f.x1 - 4} y={(errPct != null ? y(bandHi) : y(estimate)) + 15} textAnchor="end">
+                <text className="acc" x={f.x1 - 4} y={prices[prices.length - 1] > estimate ? y(bandLo) - 6 : y(bandHi) + 15} textAnchor="end">
                   Model estimate {usd(estimate)}{errPct != null ? ` ±${errPct.toFixed(1)}%` : ""}
                 </text>
               </>
@@ -152,7 +153,9 @@ export function StepChart({ points, endT, estimate, errPct, label }) {
               const last = i === points.length - 1, cx = x(p.t), cy = y(p.price);
               const prev = i ? points[i - 1].price : null;
               const peak = (prev == null || p.price >= prev) && (i === points.length - 1 || p.price >= points[i + 1].price);
-              const showLabel = last || ((labelAll || i === 0) && cx - lastLabelX > 52);
+              const end = points[points.length - 1];
+              const hitsNow = x(end.t) - cx < 125 && Math.abs(y(end.price) - cy - (peak ? 27 : 0)) < 15; // would run into the "Now" label
+              const showLabel = last || ((labelAll || i === 0) && cx - lastLabelX > 52 && !hitsNow);
               if (showLabel && !last) lastLabelX = cx;
               const text = `${usd(p.price)} from ${dayMonth(p.t)}${prev != null ? `, ${p.price > prev ? "+" : "−"}${usd(Math.abs(p.price - prev))} (${(((p.price - prev) / prev) * 100).toFixed(1)}%)` : ", first seen"}`;
               return (
@@ -249,6 +252,7 @@ export function DotStrip({ prices, median, p25, p75, mine, band, label }) {
             <line className="mark" x1={mx} x2={mx} y1={f.y1 - 8} y2={f.y0} />
             <circle className="pt me" cx={mx} cy={f.y1 - 8} r={5.5} />
             <text className="strong" x={Math.max(60, Math.min(f.W - 60, mx))} y={f.y1 - 20} textAnchor="middle">This car {usd(mine)}</text>
+            <circle {...f.hit(mx, f.y1 - 8, <><b>This car {usd(mine)}</b><br />Median {usd(median)}<br />Middle half {usd(p25)} to {usd(p75)}</>, `This car ${usd(mine)}. Median ${usd(median)}, middle half ${usd(p25)} to ${usd(p75)}.`)} cx={mx} cy={f.y1 - 8} r={16} />
             <rect className="iqr" x={x(p25)} width={Math.max(x(p75) - x(p25), 2)} y={qy - 2} height={4} rx={2} />
             <line className="mark" x1={x(median)} x2={x(median)} y1={qy - 6} y2={qy + 6} />
             <text x={x(p25) - 6} y={qy + 4} textAnchor="end">{usd(p25)}</text>
@@ -272,6 +276,18 @@ export function Scatter({ points, label }) {
         const ymax = ym.ticks[ym.ticks.length - 1] >= Math.max(...points.map((p) => p[2])) ? ym.ticks[ym.ticks.length - 1] : ym.ticks[ym.ticks.length - 1] + ym.step;
         const x = lin(0, xmax, f.x0, f.x1), y = lin(0, ymax, f.y0, f.y1);
         const best = near != null ? points[near] : null;
+        const show = (e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          const px = e.clientX - r.left + f.x0, py = e.clientY - r.top + f.y1;
+          let bi = null, bd = 400;
+          points.forEach((p, i) => {
+            const d = (x(p[1]) - px) ** 2 + (y(p[2]) - py) ** 2;
+            if (d < bd) { bd = d; bi = i; }
+          });
+          setNear(bi);
+          if (bi == null) f.untip();
+          else f.tip(x(points[bi][1]), y(points[bi][2]), <><b>{usd(points[bi][2])}</b> {points[bi][0]}<br />{num(points[bi][1])} mi</>);
+        };
         return (
           <>
             <YAxis f={f} y={y} ticks={ym.ticks} fmt={kusd} />
@@ -281,19 +297,8 @@ export function Scatter({ points, label }) {
             {best && <circle cx={x(best[1])} cy={y(best[2])} r={6} fill="none" stroke="var(--ink)" strokeWidth={1.5} />}
             <rect
               className="hit" x={f.x0} y={f.y1} width={f.x1 - f.x0} height={f.y0 - f.y1}
-              onPointerMove={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                const px = e.clientX - r.left + f.x0, py = e.clientY - r.top + f.y1;
-                let bi = null, bd = 400;
-                points.forEach((p, i) => {
-                  const d = (x(p[1]) - px) ** 2 + (y(p[2]) - py) ** 2;
-                  if (d < bd) { bd = d; bi = i; }
-                });
-                setNear(bi);
-                if (bi == null) f.untip();
-                else f.tip(x(points[bi][1]), y(points[bi][2]), <><b>{usd(points[bi][2])}</b> {points[bi][0]}<br />{num(points[bi][1])} mi</>);
-              }}
-              onPointerLeave={() => { setNear(null); f.untip(); }}
+              onPointerDown={show} onPointerMove={show}
+              onPointerLeave={(e) => { if (e.pointerType !== "touch") { setNear(null); f.untip(); } }} // a tap's tooltip stays until the next tap
             />
           </>
         );
@@ -317,7 +322,7 @@ export function YearRange({ years, label }) {
         return (
           <>
             <YAxis f={f} y={y} ticks={ticks} fmt={kusd} />
-            <text className="small" x={f.x0} y={split + 20}>Cars listed</text>
+            <text className="small" x={f.x0} y={split + 20}>Cars</text>
             <line className="base" x1={f.x0} x2={f.x1} y1={f.y0} y2={f.y0} />
             {years.map((d, i) => {
               const me = d.n === maxN, w = Math.max(4, bw - 4);
@@ -468,9 +473,9 @@ export function GradeMix({ grades, showPct, label }) {
 }
 
 // ── Tables: the same figures as a chart, in a native disclosure that renders on first open ──
-export function Table({ head, rows, className }) {
+export function Table({ head, rows, className, label }) {
   return (
-    <div className="scroll">
+    <div className="scroll" {...(label && { tabIndex: 0, role: "region", "aria-label": label })}>
       <table className={className}>
         <thead>
           <tr>{head.map((h, i) => <th key={i} scope="col" className={h.cls}>{h.text ?? h}</th>)}</tr>

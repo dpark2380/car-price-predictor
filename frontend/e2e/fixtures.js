@@ -96,16 +96,18 @@ async function mockApi(page) {
       }
       case "/api/deals/count": return json({ count: filtered(url.searchParams).length, mpg: 0 });
       case "/api/facets": return json(FACETS);
-      case "/api/listing": return json({ deal: DEALS.find((d) => d.listing_id === url.searchParams.get("id")) || null, comps: [] });
+      case "/api/listing": return json({
+        deal: DEALS.find((d) => d.listing_id === url.searchParams.get("id")) || null, comps: [],
+        photos: url.searchParams.get("id") === "a1" ? [1, 2, 3].map((n) => `https://img.example/a1-${n}.jpg`) : [],
+        specs: [{ group: "Engine", rows: [["Power", "192 hp"]] }],
+      });
       case "/api/stats": return json({ graded_listings: DEALS.length, last_updated: new Date().toISOString() });
-      case "/api/specs": return json([{ group: "Engine", rows: [["Power", "192 hp"]] }]);
-      case "/api/photos": return json(url.searchParams.get("id") === "a1" ? [1, 2, 3].map((n) => `https://img.example/a1-${n}.jpg`) : []);
       case "/api/market/makes": return json(MAKES);
       case "/api/market/make/Toyota": return json(MAKE_PAGE);
       case "/api/market/model/Toyota/Camry": return json(MODEL_PAGE);
       case "/api/car/4T1B11HK5KU123456": return json(CAR);
       case "/api/model-card": return json(CARD);
-      case "/api/predict": return json({ predicted_price: 21300, range_low: 19800, range_high: 22900, comparables: 12 });
+      case "/api/predict": return json({ predicted_price: 21300, range_low: 19800, range_high: 22900, comparables: 12, typical_error_pct: 6 });
       default: return route.fulfill({ status: 404, json: { error: "not mocked" } });
     }
   });

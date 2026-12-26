@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import { marketPath, seg, useApi } from "./api";
 import { MonthlyMedians, TableDisclosure } from "./charts";
-import { kusd, mon, num, plural, signedPct, usd } from "./format";
-import { Crumbs, ErrorBox, KeyFacts, Link, Section, Skeleton } from "./parts";
+import { gapWords, kusd, mon, num, plural, usd } from "./format";
+import { Crumbs, ErrorBox, KeyFacts, Link, Section, Skeleton, SourceNote } from "./parts";
 
 const MODEL_MIN = 40; // a model row needs this many cars to be worth a line
 const BRAND_MIN = 10;
@@ -10,7 +10,7 @@ const SMALL_MIN = 50;
 
 const DEALER_KINDS = [["franchise", "Franchise", "great"], ["independent", "Independent", "good"], ["not_stated", "Not stated", "nr"]];
 
-const gapHead = { text: "Gap to estimate" };
+const GAP_HEAD = "Asking price vs estimate";
 
 export function BrandsTable({ rows }) {
   return (
@@ -18,14 +18,14 @@ export function BrandsTable({ rows }) {
       <table>
         <thead>
           <tr>
-            <th scope="col">Brand</th><th scope="col">Active listings</th><th scope="col">Median price</th><th scope="col">{gapHead.text}</th><th scope="col">Days on market</th>
+            <th scope="col">Brand</th><th scope="col">Cars we hold</th><th scope="col">Median price</th><th scope="col">{GAP_HEAD}</th><th scope="col">Days on market</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((m) => (
             <tr key={m.make}>
               <th scope="row"><Link to={marketPath(m.make)}>{m.make}</Link></th>
-              <td>{num(m.n)}</td><td>{usd(m.median_price)}</td><td>{signedPct(m.median_gap_pct)}</td><td>{num(m.median_dom)}</td>
+              <td>{num(m.n)}</td><td>{usd(m.median_price)}</td><td>{gapWords(m.median_gap_pct)}</td><td>{num(m.median_dom)}</td>
             </tr>
           ))}
         </tbody>
@@ -37,18 +37,22 @@ export function BrandsTable({ rows }) {
 export function BrandIndex() {
   const { data, error, reload } = useApi("/market/makes");
   useEffect(() => { document.title = "Used car market by brand | Car Intel"; }, []);
-  if (error) return <ErrorBox error={error} onRetry={reload} />;
-  if (!data) return <Skeleton label="Loading brands" />;
-  const rows = data.filter((m) => m.n >= BRAND_MIN);
+  const rows = data?.filter((m) => m.n >= BRAND_MIN);
   return (
     <>
       <div className="view-head solo"><h1 className="page-title">Brands</h1></div>
-      <p className="note">Market pages count every active listing we hold, one per car, including cars we have not seen advertised in the last three weeks. The listings pages show only cars seen recently, so their totals are lower.</p>
-      <Section id="idx-h1" title="All brands" src={`own DB, ${rows.length} of ${data.length}`} first>
-        <div className="panel">
-          {rows.length ? <BrandsTable rows={rows} /> : <p className="empty-inline">No brand has enough cars yet.</p>}
-        </div>
-      </Section>
+      <SourceNote counts />
+      {error ? (
+        <ErrorBox error={error} onRetry={reload} />
+      ) : !data ? (
+        <Skeleton label="Loading brands" bare />
+      ) : (
+        <Section id="idx-h1" title="All brands" src={`${rows.length} of ${data.length} brands`} first>
+          <div className="panel">
+            {rows.length ? <BrandsTable rows={rows} /> : <p className="empty-inline">No brand has enough cars yet.</p>}
+          </div>
+        </Section>
+      )}
     </>
   );
 }
@@ -74,16 +78,17 @@ export function BrandView({ make: makeIn }) {
       <section className="panel section first" aria-label="Summary">
         <KeyFacts
           items={[
-            { k: "Active listings", v: num(s.n), s: top && s.n > 0 && d.models.length > 1 ? `${Math.round((top.n / s.n) * 100)}% are ${plural(top.model)}` : null },
+            { k: "Cars we hold", v: num(s.n), s: top && s.n > 0 && d.models.length > 1 ? `${Math.round((top.n / s.n) * 100)}% are ${plural(top.model)}` : null },
             { k: "Models", v: num(s.models), s: `${big} with ${MODEL_MIN}+ cars` },
             { k: "Median asking price", v: usd(s.median_price) },
             { k: "Median days on market", v: num(s.median_dom) },
           ]}
         />
       </section>
+      <SourceNote counts />
 
       {dealerTypes && dealerTypes.franchise + dealerTypes.independent > 0 && (
-        <Section id="br-dealers" title="Dealer type" src="own DB">
+        <Section id="br-dealers" title="Dealer type">
           <div className="panel fig">
             <div className="mix" role="img" aria-label={`Dealer type: ${DEALER_KINDS.map(([k, l]) => `${num(dealerTypes[k])} ${l.toLowerCase()}`).join(", ")}.`}>
               {DEALER_KINDS.map(([k, , cls]) => (dealerTypes[k] ? <span key={k} className={cls} style={{ flex: dealerTypes[k] }} /> : null))}
@@ -95,7 +100,7 @@ export function BrandView({ make: makeIn }) {
         </Section>
       )}
 
-      <Section id="br-h1" title="Models" src="own DB">
+      <Section id="br-h1" title="Models">
         <div className="panel">
           <div className="scroll" tabIndex={0} role="region" aria-label="Models table">
             <table>
@@ -103,7 +108,7 @@ export function BrandView({ make: makeIn }) {
                 <tr>
                   <th scope="col">Model</th><th scope="col">Cars</th><th scope="col">Median price</th>
                   <th scope="col" className="rangecell hide-sm l">Middle half, $0 to {kusd(scaleMax)}</th>
-                  <th scope="col">{gapHead.text}</th><th scope="col" className="hide-sm">Days on market</th><th scope="col" className="hide-sm">Usual error</th><th scope="col" className="hide-sm">Not rated</th>
+                  <th scope="col">{GAP_HEAD}</th><th scope="col" className="hide-sm">Days on market</th><th scope="col" className="hide-sm">Usual error</th><th scope="col" className="hide-sm">Not rated</th>
                 </tr>
               </thead>
               <tbody>
@@ -117,19 +122,18 @@ export function BrandView({ make: makeIn }) {
                         <b style={{ left: `${(m.p50 / scaleMax) * 100}%` }} />
                       </div>
                     </td>
-                    <td>{signedPct(m.median_gap_pct)}</td><td className="hide-sm">{num(m.median_dom)}</td>
+                    <td>{gapWords(m.median_gap_pct)}</td><td className="hide-sm">{num(m.median_dom)}</td>
                     <td className="hide-sm">{m.usual_error_pct != null ? `${m.usual_error_pct.toFixed(1)}%` : "—"}</td><td className="hide-sm">{num(m.unrated)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p className="note">Gap is the median asking price against the model estimate. A minus sign means the asking price is above the estimate, and a plus sign means it is below.</p>
         </div>
       </Section>
 
       {monthly.length > 0 && (
-        <Section id="br-h2" title="Median price by month first seen" src="own DB">
+        <Section id="br-h2" title="Median price by month first seen">
           <div className="panel fig">
             <ul className="legend top" style={{ marginTop: 0 }}><li><i className="medk a" />{SMALL_MIN} or more cars</li><li><i className="medk thin" />Under {SMALL_MIN} cars</li></ul>
             <div className="four">

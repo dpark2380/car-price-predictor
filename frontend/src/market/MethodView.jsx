@@ -2,7 +2,7 @@ import { Fragment, useEffect } from "react";
 import { useApi } from "./api";
 import { Bars, GradeMix, Table, TableDisclosure } from "./charts";
 import { GRADES, dayMonthYear, day, num, pct, signedPct, usd } from "./format";
-import { ErrorBox, Fig, KeyFacts, Section, Skeleton, Src } from "./parts";
+import { ErrorBox, Fig, KeyFacts, Section, Skeleton, SourceNote, Src } from "./parts";
 
 const MODEL_NAMES = { linear: "Linear", rf: "Random forest", xgb: "XGBoost", blend: "Blend" };
 const BAND_NAMES = { "0": "None", "1-2": "1 or 2", "3-9": "3 to 9", "10-29": "10 to 29", "30+": "30 or more" };
@@ -41,7 +41,7 @@ export default function MethodView() {
       {error ? (
         <ErrorBox error={error} onRetry={reload} notFound="The model card isn't published yet." />
       ) : !data ? (
-        <Skeleton label="Loading the model card" />
+        <Skeleton label="Loading the model card" bare />
       ) : (
         <Method card={data.card} live={data.live} />
       )}
@@ -67,7 +67,7 @@ function Method({ card, live }) {
   const gapMax = Math.max(...live.gap_by_comparables.map((g) => g.median_abs_gap_pct), 1);
 
   const flow = [
-    ["Collect", "Dealer listings, scraped nightly"],
+    ["Collect", "Active dealer listings from the MarketCheck API, pulled daily"],
     ["Filter", `Latest row per VIN, $3k to $100k: ${num(rows.pool)} training rows`],
     ["Split by VIN", `${share(rows.train)} / ${share(rows.val)} / ${share(rows.test)}, no VIN in two splits`],
     ["Add comparables", "Same make and model at other dealers"],
@@ -79,12 +79,31 @@ function Method({ card, live }) {
 
   return (
     <>
-      <Section id="me-h1" title="From listing to grade" first>
+      <section className="section first">
+        <Fig as="h2" title="Latest audit" src={`retrained and tested, ${date}`}>
+          <div className="audit">
+            <div>
+              <p className="lead num">{pct(test.median_ape)}</p>
+              <p>median error on {num(test.n)} held-out cars</p>
+            </div>
+            <KeyFacts
+              items={[
+                { k: "Within 10%", v: `${Math.round(test.within10)}%`, s: "of held-out cars" },
+                { k: "Mean error", v: usd(test.mae), s: `bias ${signedPct(test.bias_pct)}` },
+                test.ci95 && { k: "95% interval", v: `${test.ci95[0].toFixed(1)} to ${test.ci95[1].toFixed(1)}%`, s: "for the median error" },
+              ]}
+            />
+          </div>
+          <p className="note audit-note">Measured against dealers' asking prices, not sale prices. Condition and options aren't in the data.</p>
+        </Fig>
+      </section>
+
+      <Section id="me-h1" title="From listing to grade">
         <div className="panel">
           <ol className="flow">
             {flow.map(([h, p], i) => <li key={h} className={i === flow.length - 1 ? "end" : undefined}><h3>{h}</h3><p>{p}</p></li>)}
           </ol>
-          <div className="formula" tabIndex={0} role="group" aria-label="The scoring formula with an example">{`gap %  = (estimate − asking) / estimate × 100
+          <div className="formula" role="group" aria-label="The scoring formula with an example">{`gap %  = (estimate − asking) / estimate × 100
 z      = gap % / usual error %
 score  = clamp(50 + 40 × z / 3, 0, 100)
 `}<span className="c"># 90+ is a Great deal: a discount of 3× the usual error</span>{`
@@ -152,32 +171,19 @@ score  = 50 + 40 × 1.5 / 3 = 70.0
             </div>
             <p className="note">Median absolute error as a share of the asking price.{cheapTop && cheapTop.error_pct > cheapPrev.error_pct && ` Cars under ${usd(seg[0].hi)} vary more in condition than the data records, so more comparables help less there. The cell with ${cheapTop.comparables_lo} or more comparables rests on ${num(cheapTop.n)} cars.`}</p>
           </Fig>
-          <div className="stack">
-            <Fig title="Test error by model" src={`training log, ${num(test.n)} held-out rows`}>
-              <Bars
-                label={`Test error by model: ${cands.map(([k, c]) => `${MODEL_NAMES[k] || k} ${usd(c.test_mae)}`).join(", ")}.`}
-                rows={cands.map(([k, c]) => ({ k: (MODEL_NAMES[k] || k) + (k === card.selected_model ? ", in use" : ""), frac: c.test_mae / maxMae, v: usd(c.test_mae), me: k === card.selected_model }))}
-              />
-              <TableDisclosure head={["Model", "Test error", "Validation error"]} rows={cands.map(([k, c]) => ({ cells: [(MODEL_NAMES[k] || k) + (k === card.selected_model ? ", in use" : ""), usd(c.test_mae), usd(c.val_mae)] }))} />
-            </Fig>
-            <div className="panel fig slot">
-              <div className="fig-head"><h3>Latest audit</h3><Src>{`retrained and tested, ${date}`}</Src></div>
-              <KeyFacts
-                three
-                items={[
-                  { k: "Median error", v: pct(test.median_ape), s: test.ci95 ? `95% interval ${test.ci95[0].toFixed(1)} to ${test.ci95[1].toFixed(1)}` : null },
-                  { k: "Held-out rows", v: num(test.n), s: `${Math.round(test.within10)}% within 10%` },
-                  { k: "Mean error", v: usd(test.mae), s: `bias ${signedPct(test.bias_pct)}` },
-                ]}
-              />
-            </div>
-          </div>
+          <Fig title="Test error by model" src={`training log, ${num(test.n)} held-out rows`}>
+            <Bars
+              label={`Test error by model: ${cands.map(([k, c]) => `${MODEL_NAMES[k] || k} ${usd(c.test_mae)}`).join(", ")}.`}
+              rows={cands.map(([k, c]) => ({ k: (MODEL_NAMES[k] || k) + (k === card.selected_model ? ", in use" : ""), frac: c.test_mae / maxMae, v: usd(c.test_mae), me: k === card.selected_model }))}
+            />
+            <TableDisclosure head={["Model", "Test error", "Validation error"]} rows={cands.map(([k, c]) => ({ cells: [(MODEL_NAMES[k] || k) + (k === card.selected_model ? ", in use" : ""), usd(c.test_mae), usd(c.val_mae)] }))} />
+          </Fig>
         </div>
       </Section>
 
-      <Section id="me-h4" title={`Grades across ${num(live.cars_listed)} active listings`} src="own DB">
+      <Section id="me-h4" title={`Grades across ${num(live.cars_listed)} cars we hold`}>
         <div className="panel fig">
-          <GradeMix grades={live.grades} showPct label={`Grades across ${num(live.cars_listed)} active listings`} />
+          <GradeMix grades={live.grades} showPct label={`Grades across ${num(live.cars_listed)} cars we hold`} />
           <TableDisclosure
             head={["Grade", "Cars", "Share"]}
             rows={GRADES.map((g) => ({ cells: [g.label, num(live.grades[g.key] || 0), pct(((live.grades[g.key] || 0) / live.cars_listed) * 100)] }))}
@@ -200,6 +206,7 @@ score  = 50 + 40 × 1.5 / 3 = 70.0
             </div>
           </div>
         </div>
+        <SourceNote counts />
       </Section>
     </>
   );

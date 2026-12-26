@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { DealPill, daysOnSale } from "../components/ui";
 import { fmtN } from "../utils/format";
 import { getJson, marketPath, useApi } from "./api";
-import { DotStrip, MilesChart, StepChart, Table, TableDisclosure } from "./charts";
-import { carName, day, dayMonth, dayMonthYear, num, plural, signedPct, usd } from "./format";
-import { Crumbs, ErrorBox, KeyFacts, Section, Skeleton, Src } from "./parts";
+import { AskingPrices, hasAskingPrices } from "./AskingPrices";
+import { MilesChart, StepChart, Table } from "./charts";
+import { carName, day, dayMonth, dayMonthYear, num, signedPct, usd } from "./format";
+import { Crumbs, ErrorBox, KeyFacts, Section, Skeleton, SourceNote, Src } from "./parts";
 
-const SOURCE = { scrape: "nightly scrape", ref: "dealer's earlier price", marketcheck: "MarketCheck" };
+const SOURCE = { scrape: "daily pull", ref: "dealer's earlier price", marketcheck: "MarketCheck" };
 
 export default function CarView({ vin }) {
   const [fresh, setFresh] = useState(""); // set after a full-history lookup: a new URL, so no cached copy answers
@@ -14,7 +15,7 @@ export default function CarView({ vin }) {
   useEffect(() => {
     document.title = car ? `${car.year} ${carName(car.make, car.model)} price history | Car Intel` : "Car | Car Intel";
   }, [car]);
-  if (error) return <ErrorBox error={error} onRetry={reload} notFound={error.status === 404 || error.status === 400 ? "We have no current listing for this VIN." : null} back={{ to: "/market", text: "See the market" }} />;
+  if (error) return <ErrorBox error={error.status === 400 ? { status: 404 } : error} onRetry={reload} notFound="We have no current listing for this VIN." back={{ to: "/market", text: "See the market" }} />;
   if (!car) return <Skeleton label="Loading the car" />;
   return <CarPage car={car} reload={() => setFresh(`?full=${Date.now()}`)} />;
 }
@@ -47,9 +48,7 @@ function CarPage({ car, reload }) {
   const dom = car.days_on_market != null ? daysOnSale({ days_listed: car.days_on_market, last_seen: car.last_seen }) : null; // same count as the listing page
   const atDealer = car.dos_active != null && dom != null && Math.abs(dom - car.dos_active) >= 7 ? car.dos_active : null;
   const hasMiles = new Set(points.filter((p) => p.miles != null).map((p) => p.miles)).size > 1;
-  const sources = [...new Set(points.map((p) => p.source))];
   const meta = [car.mileage != null && `${fmtN(car.mileage)} mi`, [car.dealer_name, [car.location_city, car.location_state].filter(Boolean).join(", ")].filter(Boolean).join(", "), `VIN ${car.vin}`].filter(Boolean);
-  const cohort = car.cohort;
 
   const facts = [
     { k: "Asking price", v: usd(car.price), s: since && `since ${since}` },
@@ -73,10 +72,6 @@ function CarPage({ car, reload }) {
     return { cells: [dayMonthYear(p.t), usd(p.price), ch == null ? "" : <span className={ch < 0 ? "down" : ""}>{signedPct(ch)}</span>, p.miles != null ? num(p.miles) : "", <span className="src">{SOURCE[p.source] || p.source}</span>] };
   });
 
-  const stripSorted = cohort?.prices || [];
-  const strip = cohort && cohort.n >= 5 && stripSorted.length >= 5;
-  const nCoh = cohort?.n;
-
   return (
     <>
       <Crumbs items={[{ text: car.make, to: marketPath(car.make) }, { text: car.model, to: marketPath(car.make, car.model) }, { text: [car.year, car.trim].filter(Boolean).join(" ") }]} />
@@ -97,7 +92,7 @@ function CarPage({ car, reload }) {
         <KeyFacts items={facts} />
       </section>
 
-      <Section id="car-h1" title="Price history" src={sources.includes("marketcheck") ? "own DB, MarketCheck" : "own DB"}>
+      <Section id="car-h1" title="Price history">
         <div className="panel fig">
           {one ? (
             <div className="empty-inline">
@@ -108,7 +103,7 @@ function CarPage({ car, reload }) {
             <>
               <StepChart points={points} endT={endT} estimate={estimate} errPct={err} label={chartLabel} />
               {hasMiles && <MilesChart points={points} endT={endT} label={`Odometer reading at each recorded price, from ${num(first.miles ?? points.find((p) => p.miles != null).miles)} to ${num(last.miles)} miles.`} />}
-              <Table className="pts" head={[{ text: "Date" }, { text: "Price" }, { text: "Change" }, { text: "Miles" }, { text: "Source", cls: "l" }]} rows={rows} />
+              <Table className="pts" label="Recorded prices table" head={[{ text: "Date" }, { text: "Price" }, { text: "Change" }, { text: "Miles" }, { text: "Source", cls: "l" }]} rows={rows} />
             </>
           )}
           <div className="ctl">
@@ -127,34 +122,14 @@ function CarPage({ car, reload }) {
         </div>
       </Section>
 
-      {strip && (
-        <Section id="car-h2" title={`${car.year} ${car.model} asking prices`} src="own DB">
+      {hasAskingPrices(car) && (
+        <Section id="car-h2" title={`${car.year} ${car.model} asking prices`}>
           <div className="panel fig">
-            <ul className="legend top">
-              <li><i className="dotk" />One of {num(nCoh)} cars listed</li>
-              {estimate != null && err != null && <li><i className="bandk" />Model estimate ±{err.toFixed(1)}%</li>}
-              <li><i className="iqrk" />Middle half</li>
-            </ul>
-            <DotStrip
-              prices={stripSorted} median={cohort.p50} p25={cohort.p25} p75={cohort.p75} mine={car.price}
-              band={estimate != null && err != null ? [estimate * (1 - err / 100), estimate * (1 + err / 100)] : null}
-              label={`Dot plot of asking prices for ${num(nCoh)} listed ${plural(name)}. Median ${usd(cohort.p50)}, middle half ${usd(cohort.p25)} to ${usd(cohort.p75)}. This car is at ${usd(car.price)}.`}
-            />
-            <TableDisclosure
-              head={[{ text: "Figure" }, { text: "Asking price" }]}
-              rows={[
-                { cells: ["Cars we hold, this one included", num(nCoh)] },
-                { cells: ["Lowest", usd(stripSorted[0])] },
-                { cells: ["Middle half, low", usd(cohort.p25)] },
-                { cells: ["Median asking price", usd(cohort.p50)] },
-                { cells: ["Middle half, high", usd(cohort.p75)] },
-                { cells: ["Highest", usd(stripSorted[stripSorted.length - 1])] },
-                { cells: ["This car", usd(car.price)] },
-              ]}
-            />
+            <AskingPrices car={car} />
           </div>
         </Section>
       )}
+      <SourceNote />
     </>
   );
 }

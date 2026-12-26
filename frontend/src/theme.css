@@ -9,6 +9,9 @@
  * focus. Deal grades reuse existing tokens, never new hues.
  */
 
+/* Stands in while Red Hat Text loads: Arial at its width, so lines break in the same places. */
+@font-face { font-family: "Text fallback"; src: local("Arial"); size-adjust: 98.2%; }
+
 :root {
   color-scheme: light;
   --ground: #f1f1ee;
@@ -18,6 +21,7 @@
   --line: #e6e6e2;
   --rule: #efefeb;
   --control: #d6d6d1;
+  --field: #82827c; /* borders of fields and swatches: 3:1 on ground and surface */
   --ink: #151515;
   --muted: #64645f;
   --accent: #1b6e66;
@@ -32,7 +36,7 @@
   --shadow-card: 0 1px 2px rgb(20 20 15 / 0.04), 0 8px 24px -12px rgb(20 20 15 / 0.1);
   --dot: #9a9a94;
 
-  --font-sans: "Red Hat Text", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Red Hat Text", "Text fallback", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Red Hat Display", var(--font-sans);
   --font-mono: "Red Hat Mono", ui-monospace, monospace;
   --radius-card: 16px;
@@ -53,6 +57,7 @@
     --line: #2a2a28;
     --rule: #222220;
     --control: #454543;
+    --field: #767671;
     --ink: #f1f1ee;
     --muted: #a3a39e;
     --accent: #4da298;
@@ -78,6 +83,7 @@
   --line: #2a2a28;
   --rule: #222220;
   --control: #454543;
+  --field: #767671;
   --ink: #f1f1ee;
   --muted: #a3a39e;
   --accent: #4da298;

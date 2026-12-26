@@ -20,15 +20,82 @@ test("home shows the top deals with photos and links to the listings", async ({ 
   await expect(page).toHaveURL(/\/listings$/);
 });
 
-test("the home deck advances with the next button and the arrow keys", async ({ page }) => {
+test("the home deck advances with the next button and the arrow keys, which keep focus", async ({ page }) => {
+  await page.goto("/");
+  const deck = page.getByRole("region", { name: "Great deals right now" });
+  const count = page.locator(".deck-ctl [aria-live=polite]");
+  await expect(count).toHaveText("2020 Honda Accord, 1 of 2");
+  await page.getByRole("button", { name: "Next car" }).click();
+  await expect(count).toHaveText("2019 Toyota Camry, 2 of 2");
+  await deck.getByRole("link").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(count).toHaveText("2020 Honda Accord, 1 of 2");
+  await expect(deck).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(count).toHaveText("2019 Toyota Camry, 2 of 2");
+});
+
+test("a swipe on the deck changes the car without opening it; a tap on the photo opens it", async ({ page }) => {
   await page.goto("/");
   const count = page.locator(".deck-ctl [aria-live=polite]");
-  await expect(count).toHaveText("1 of 2");
-  await page.getByRole("button", { name: "Next car" }).click();
-  await expect(count).toHaveText("2 of 2");
-  await page.locator(".deck").focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(count).toHaveText("1 of 2");
+  await expect(count).toContainText("1 of 2");
+  await page.locator(".deck").scrollIntoViewIfNeeded();
+  const swipe = async (by) => {
+    const box = await page.locator(".dcard[data-pos='0'] .dphoto").boundingBox();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + by, y, { steps: 5 });
+    await page.mouse.up();
+  };
+  await swipe(-100);
+  await expect(count).toContainText("2 of 2");
+  await swipe(100);
+  await expect(count).toContainText("1 of 2");
+  await swipe(20); // too short to change the car, and still not a click
+  await expect(count).toContainText("1 of 2");
+  await expect(page).toHaveURL(/\/$/);
+  await page.locator(".dcard[data-pos='0'] .dphoto").click({ force: true }); // the title's link covers the card
+  await expect(page).toHaveURL(/\/listings\/a1$/);
+  await expect(page.locator("#main")).toBeFocused();
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Used cars, graded on price.");
+  await expect(page.locator("#main")).toBeFocused();
+});
+
+test("the deck leaves out a car whose only photo may be a placeholder", async ({ page }) => {
+  await page.route("http://localhost:5001/api/deals?limit=100", (r) => r.fulfill({ json: [{ ...DEALS[0], photo_count: 1 }, { ...DEALS[1], photo_count: null }] }));
+  await page.goto("/");
+  await expect(page.locator(".deck-ctl [aria-live=polite]")).toHaveText("2019 Toyota Camry, 1 of 1");
+});
+
+test("a listing loads only what it needs; going home then loads the home page's data", async ({ page }) => {
+  const asked = [];
+  page.on("request", (r) => r.url().includes("/api/") && asked.push(r.url().split("/api/")[1]));
+  await page.goto("/listings/b2");
+  await expect(page.getByRole("img", { name: /^Dot plot of asking prices/ })).toBeVisible();
+  await expect(page.getByText(/^Listings updated/)).toBeVisible();
+  expect(asked.filter((u) => /^(deals|model-card)/.test(u))).toEqual([]);
+  await page.getByRole("link", { name: "Car Intel" }).click();
+  await expect(page.locator(".deck .dcard")).toHaveCount(2);
+  await expect(page.locator(".home .lead")).toContainText("7.7%");
+});
+
+test("the footer names the data source and links to the code", async ({ page }) => {
+  await page.goto("/price-check");
+  const footer = page.getByRole("contentinfo");
+  await expect(footer).toContainText("Listings come from the MarketCheck API, updated daily.");
+  await expect(footer).toContainText("Daniel Park");
+  await expect(footer.getByRole("link", { name: "Code on GitHub (opens in a new tab)" })).toHaveAttribute("href", "https://github.com/dpark2380/car-price-predictor");
+});
+
+test("the price check example fills the form and runs", async ({ page }) => {
+  await page.goto("/price-check");
+  await page.getByRole("button", { name: /^Try an example/ }).click();
+  await expect(page.locator(".pc-result .value")).toHaveText("$21,300");
+  await expect(page.getByText("Based on 12 similar cars.")).toBeVisible();
+  await expect(page.getByLabel("Year")).toHaveValue("2020");
+  await expect(page).toHaveURL(/make=toyota&model=camry&year=2020&mileage=60000/);
 });
 
 test("a filter picked from the dropdown narrows the results and the URL", async ({ page }) => {
@@ -171,7 +238,7 @@ test("More filters is closed at first; a colour filter shows as a chip and narro
   await more.click();
   await page.getByRole("button", { name: "Black" }).click();
   await page.getByRole("button", { name: "Show 1 car" }).click();
-  await expect(page.getByRole("status")).toHaveText("1 results");
+  await expect(page.getByRole("status")).toHaveText("1 result");
   await expect(page.getByRole("button", { name: "Remove filter: Colour: Black" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^More filters · 1/ })).toBeVisible();
   await expect(page).toHaveURL(/color=black/);
@@ -184,7 +251,7 @@ test("a drivetrain filter narrows the list and the URL, and the listing shows it
   await page.getByRole("option", { name: "AWD" }).click();
   await expect(page.getByText("Cars with no drivetrain, fuel or colour listed are hidden")).toBeVisible();
   await page.getByRole("button", { name: "Show 1 car" }).click();
-  await expect(page.getByRole("status")).toHaveText("1 results");
+  await expect(page.getByRole("status")).toHaveText("1 result");
   await expect(page).toHaveURL(/drivetrain=awd/);
   await page.getByRole("link", { name: "2020 Honda Accord" }).click();
   await expect(page.getByText("AWD · 2.0L 4-cyl · Hybrid · 4 doors", { exact: true })).toBeVisible(); // a sedan: no seats
@@ -241,7 +308,7 @@ test("the car page shows its price points, and the load-full-history control rep
 test("the method page reads the model card, and a listing links to the Market pages", async ({ page }) => {
   await page.goto("/market/method");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("How the estimate works");
-  await expect(page.getByText("Grades across 100 active listings")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Grades across 100 cars we hold" })).toBeVisible();
   await page.goto("/listings/b2");
   await expect(page.getByRole("link", { name: "Price history" })).toHaveAttribute("href", "/car/4T1B11HK5KU123456");
   await expect(page.getByRole("link", { name: "All Toyota Camrys" })).toHaveAttribute("href", "/market/Toyota/Camry");

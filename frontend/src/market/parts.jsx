@@ -24,6 +24,14 @@ export function Link({ to, children, className, ...rest }) {
 
 export const Src = ({ children }) => <span className="src">{children}</span>;
 
+// One per page. counts: the page totals cars, so say why it holds more than the listings pages show.
+export const SourceNote = ({ counts }) => (
+  <p className="note source">
+    Source: our own database, filled daily from the MarketCheck API.
+    {counts && " Totals here are all the cars we hold that aren't marked inactive, one per VIN, including some we haven't seen lately. The listings pages show fewer: cars seen in the last three weeks, on sale for about six months at most, from dealers whose site is up."}
+  </p>
+);
+
 export function Crumbs({ items }) {
   return (
     <nav className="crumbs" aria-label="Breadcrumb">
@@ -38,9 +46,9 @@ export function Crumbs({ items }) {
 }
 
 // [{k, v, s, cls}] as the mockup's four-up summary.
-export function KeyFacts({ items, three }) {
+export function KeyFacts({ items }) {
   return (
-    <dl className={`keyfacts${three ? " three" : ""}`}>
+    <dl className="keyfacts">
       {items.filter(Boolean).map((it) => (
         <div key={it.k}>
           <dt>{it.k}</dt>
@@ -70,10 +78,16 @@ export function Section({ id, title, src, children, first }) {
   );
 }
 
-export function Skeleton({ label = "Loading" }) {
+// Uses the page's own classes so the content lands where the skeleton was. bare: the page already shows its heading.
+export function Skeleton({ label = "Loading", bare }) {
   return (
     <div role="status" aria-busy="true" aria-label={label}>
-      <div className="skeleton" style={{ height: 36, width: "50%", maxWidth: 360 }} />
+      {!bare && (
+        <>
+          <div className="crumbs"><div className="skeleton" style={{ height: "1.5em", width: 120 }} /></div>
+          <div className="view-head"><div className="page-title skeleton" style={{ height: "1.2em", width: "50%", maxWidth: 360 }} /></div>
+        </>
+      )}
       <div className="panel section first"><div className="skeleton" style={{ height: 14, width: "60%" }} /><div className="skeleton" style={{ height: 70, marginTop: 14 }} /></div>
       <div className="panel section"><div className="skeleton" style={{ height: 14, width: "40%" }} /><div className="skeleton" style={{ height: 220, marginTop: 14 }} /></div>
     </div>
@@ -81,7 +95,7 @@ export function Skeleton({ label = "Loading" }) {
 }
 
 export function ErrorBox({ error, onRetry, notFound, back }) {
-  if (error?.status === 404 || notFound) {
+  if (error.status === 404) {
     return (
       <div className="empty" style={{ marginTop: 20 }}>
         <p>{notFound || "We have no data for this page."}</p>
@@ -91,7 +105,7 @@ export function ErrorBox({ error, onRetry, notFound, back }) {
   }
   return (
     <div className="alert" role="alert" style={{ marginTop: 20 }}>
-      <p>{error?.status ? "The server couldn't load this page." : "Couldn't reach the server."} Check your connection and try again.</p>
+      <p>{error.status ? `The server couldn't load this page (error ${error.status}).` : "Couldn't reach the server. Check your connection and try again."}</p>
       <p style={{ marginTop: 10 }}><button type="button" className="btn-quiet" onClick={onRetry}>Try again</button></p>
     </div>
   );

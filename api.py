@@ -244,6 +244,14 @@ def _extras(c):
             "engine_size": sf(g("engine_size")), "cylinders": si(g("cylinders")), "doors": si(g("doors")), "seats": si(g("seats"))}
 
 
+def _real_photos(df):
+    """photo_url with dealers' "photo coming soon" images blanked: named so, or one image used for different cars."""
+    url = df["photo_url"].replace("", None)
+    car = df["make"].astype(str) + "|" + df["model"].astype(str) + "|" + df["year"].astype(str)
+    fake = url.str.contains(r"coming[-_]?soon", case=False, na=False) | (car.groupby(url).transform("nunique") > 1)
+    return url.mask(fake, None)
+
+
 @functools.lru_cache(maxsize=2)
 def _deal_records(version):
     """Every graded, non-stale listing as API rows, best deal first. version: _db_version()."""
@@ -268,12 +276,14 @@ def _deal_records(version):
         down = load_down()
         reachable = ~df["url"].map(host_of).isin(down) if down else True
         df = df[fresh & reachable].sort_values("deal_score", ascending=False)
+        df["photo_url"] = _real_photos(df)
 
         return [{
             "listing_id":      row.get("listing_id"),
             "url":             row.get("url"),
             "vin":             ss(row.get("vin")),
             "photo_url":       ss(row.get("photo_url")),
+            "photo_count":     len(json.loads(row["photo_urls"])) if ss(row.get("photo_urls")) else None,  # None: unknown (older rows)
             "year":            si(row.get("year")),
             "make":            market.show_make(row.get("make")),
             "model":           row.get("model"),
@@ -497,7 +507,8 @@ def facets():
 def listing():
     """One car /api/deals lists, as its row there, and up to 4 similar ones (same make and model, year within
     one, nearest mileage first). An older id of a relisted car (ids start with the VIN) gives its current
-    listing. Query param: id. {"deal": row or null, "comps": [rows]}."""
+    listing. Query param: id. {"deal": row or null, "comps": [rows], "photos": as /api/photos, "specs": as /api/specs}:
+    one response, because Cloudflare allows each visitor 30 API requests per 10 s."""
     lid = request.args.get("id", "")[:200]
     rows = _deal_records(_db_version())
     vin = lid.split("-")[0]
@@ -507,7 +518,13 @@ def listing():
         comps = sorted((r for r in rows if r["listing_id"] != deal["listing_id"] and r["make"] == deal["make"] and r["model"] == deal["model"]
                         and abs((r["year"] or 0) - (deal["year"] or 0)) <= 1 and r["mileage"] is not None),
                        key=lambda r: abs(r["mileage"] - (deal["mileage"] or 0)))[:4]
-    return jsonify({"deal": deal, "comps": comps})
+    session = get_db()
+    try:
+        shown = deal["listing_id"] if deal else lid
+        return jsonify({"deal": deal, "comps": comps, "photos": _photos_of(session, shown) or [],
+                        "specs": vehicle_specs.sheet_for(session, shown) or []})
+    finally:
+        session.close()
 
 
 @app.route("/api/specs")
@@ -701,20 +718,27 @@ def options():
     return _on_demand(VinOptions, "data", lambda vin: mc_get(f"decode/car/neovin/{vin}/specs", {}), _options_shape)
 
 
+def _photos_of(session, listing_id):
+    """Every photo URL for one listing, card photo first; None when there is no such listing. Older rows and
+    Auto.dev fills only have photo_url, so they return that one."""
+    car = session.query(CarListing.photo_urls, CarListing.photo_url).filter_by(listing_id=listing_id).first()
+    if car is None:
+        return None
+    return json.loads(car.photo_urls) if car.photo_urls else [car.photo_url] if car.photo_url else []
+
+
 @app.route("/api/photos")
 @db_cached("id", maxsize=256)
 def photos():
-    """Every photo URL for one listing, card photo first. Older rows and Auto.dev fills
-    only have photo_url, so they return that one. Query param: id."""
+    """Photo URLs for one listing (_photos_of). Query param: id."""
     session = get_db()
     try:
-        car = session.query(CarListing.photo_urls, CarListing.photo_url).filter_by(
-            listing_id=request.args.get("id", "")[:200]).first()
+        urls = _photos_of(session, request.args.get("id", "")[:200])
     finally:
         session.close()
-    if car is None:
+    if urls is None:
         abort(404, "no such listing")
-    return jsonify(json.loads(car.photo_urls) if car.photo_urls else [car.photo_url] if car.photo_url else [])
+    return jsonify(urls)
 
 
 @functools.lru_cache(maxsize=2)

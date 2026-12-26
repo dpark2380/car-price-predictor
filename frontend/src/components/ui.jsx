@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { dealTier, dealTierLabel } from "../utils/scoreColor";
 import { carName } from "../market/format";
 import { fmt$, fmtN, normalizeBodyType } from "../utils/format";
@@ -13,12 +13,14 @@ export function DealPill({ score }) {
 // "$6,125 below market" reads the right way round; a signed "Savings" did not.
 export const NOT_RATED_WHY = "Not enough similar cars to rate";
 
-export function vsMarket(savings) {
+// A gap on a car graded Fair is within the estimate's usual error, so it gets no good or bad colour.
+export function vsMarket(savings, score) {
   if (savings == null) return { text: "", cls: "at" };
   if (Math.abs(savings) < 50) return { text: "At market value", cls: "at" };
+  const fair = dealTier(score) === 3;
   return savings > 0
-    ? { text: `${fmt$(savings)} below market`, cls: "below" }
-    : { text: `${fmt$(-savings)} above market`, cls: "above" };
+    ? { text: `${fmt$(savings)} below market`, cls: fair ? "at" : "below" }
+    : { text: `${fmt$(-savings)} above market`, cls: fair ? "at" : "above" };
 }
 
 /**
@@ -59,7 +61,8 @@ function CarOutline() {
   );
 }
 
-export function Photo({ src, alt }) {
+// main: the page's main photo, loaded first; every other photo waits until it's near the screen.
+export function Photo({ src, alt, main }) {
   const [failed, setFailed] = useState(false);
   if (!src || failed) {
     // CSS gives a photo box holding this a shorter band, so photo-less cards don't fill the page with empty boxes.
@@ -70,7 +73,7 @@ export function Photo({ src, alt }) {
       </div>
     );
   }
-  return <img src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
+  return <img src={src} alt={alt} loading={main ? "eager" : "lazy"} fetchPriority={main ? "high" : undefined} decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
 }
 
 // Listing page photos: one large photo with previous/next, and a strip of thumbnails.
@@ -78,21 +81,38 @@ export function Photo({ src, alt }) {
 export function Gallery({ photos, alt }) {
   const [i, setI] = useState(0);
   const n = photos.length;
-  if (n <= 1) return <div className="detail-photo"><Photo src={photos[0]} alt={alt} /></div>;
+  const strip = useRef(null);
+  // The thumbnails are full-size photos, so each gets its src only when it comes near the visible part of the strip.
+  useEffect(() => {
+    if (!strip.current) return undefined;
+    const io = new IntersectionObserver((entries) => entries.forEach(({ isIntersecting, target }) => {
+      if (!isIntersecting) return;
+      target.firstChild.src = target.dataset.src;
+      io.unobserve(target);
+    }), { root: strip.current, rootMargin: "0px 80px" });
+    [...strip.current.children].forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [photos]);
+  // Keep the open photo's thumbnail in view (which also loads it).
+  useEffect(() => {
+    const el = strip.current?.children[i];
+    if (el) strip.current.scrollLeft = el.offsetLeft - (strip.current.clientWidth - el.offsetWidth) / 2;
+  }, [i]);
+  if (n <= 1) return <div className="detail-photo"><Photo src={photos[0]} alt={alt} main /></div>;
   const go = (d) => setI((i + d + n) % n);
   return (
     <div className="gallery" onKeyDown={(e) => { if (e.key === "ArrowLeft") go(-1); if (e.key === "ArrowRight") go(1); }}>
       <div className="detail-photo">
-        <Photo key={photos[i]} src={photos[i]} alt={`${alt}, photo ${i + 1} of ${n}`} />
+        <Photo key={photos[i]} src={photos[i]} alt={`${alt}, photo ${i + 1} of ${n}`} main={i === 0} />
         <button type="button" className="gallery-nav prev" aria-label="Previous photo" onClick={() => go(-1)}>‹</button>
         <button type="button" className="gallery-nav next" aria-label="Next photo" onClick={() => go(1)}>›</button>
         <span className="gallery-count num" aria-hidden="true">{i + 1} / {n}</span>
       </div>
-      <div className="gallery-thumbs">
+      <div className="gallery-thumbs" ref={strip}>
         {photos.map((src, j) => (
-          <button type="button" key={src} className={j === i ? "on" : ""} aria-label={`Photo ${j + 1}`} aria-current={j === i}
+          <button type="button" key={src} data-src={src} className={j === i ? "on" : ""} aria-label={`Photo ${j + 1}`} aria-current={j === i}
             onClick={() => setI(j)}>
-            <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+            <img alt="" decoding="async" referrerPolicy="no-referrer"
               onError={(e) => { e.currentTarget.parentElement.hidden = true; }} />
           </button>
         ))}
@@ -125,7 +145,7 @@ export const STALE_DAYS = 90;
 export function ListingCard({ deal, href, onOpen, level = 3 }) {
   const Title = `h${level}`;
   const name = `${deal.year} ${carName(deal.make, deal.model)}`;
-  const vm = vsMarket(deal.savings);
+  const vm = vsMarket(deal.savings, deal.deal_score);
   const sub = [deal.trim, normalizeBodyType(deal.body_type)].filter((v) => v && v !== "Unknown").join(", ");
   const place = [deal.location_city, deal.location_state].filter(Boolean).join(", ");
   return (
@@ -208,6 +228,9 @@ export function ThemeToggle() {
     const next = isDark() ? "light" : "dark";
     setDark(next === "dark");
     document.documentElement.dataset.theme = next;
+    // The browser bar follows the choice too (theme-init.js does the same for a saved one).
+    const ground = getComputedStyle(document.documentElement).getPropertyValue("--ground").trim();
+    document.querySelectorAll('meta[name="theme-color"]').forEach((m) => { m.content = ground; });
     try {
       localStorage.setItem(THEME_KEY, next);
     } catch (e) {}
